@@ -1,0 +1,18 @@
+{
+  "name": "beer-and-code",
+  "owner": {
+    "name": "Beer and Code",
+    "email": "administrador@beerandcode.com.br"
+  },
+  "metadata": {
+    "description": "Beer and Code harness (Python edition) marketplace — commands, scripts, and hooks for building robust, tested, real-world-proven projects.",
+    "version": "0.3.6"
+  },
+  "plugins": [
+    {
+      "name": "bc-harness-py",
+      "source": "./",
+      "description": "Beer and Code harness (Python edition) — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects."
+    }
+  ]
+}

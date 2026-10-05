@@ -1,0 +1,18 @@
+# IDEs
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ralph.sh runtime artifacts
+.phases/
+
+docs
+# Mira
+decks/
+mira-templates/
+.mira/
+CLAUDE.md
+mira.config.json
