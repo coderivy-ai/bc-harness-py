@@ -103,6 +103,21 @@ Every generated artifact carries a **stamp** of its inputs on line 3 (`file@sha2
 - **`/init:database-schema`** — derives a suggested database schema in DBML.
 - **`/init:project-phases`** — plans the build into numbered, agent-ready phases with tasks, acceptance criteria, and feature tests. **This is `ralph.sh`'s default input.** Reads `.spec/init/design/` when present (screen/component refs).
 
+#### The 12 production layers (Operational Profile)
+
+A prototype is frontend plus backend; production also needs hosting, CI/CD, security, rate limiting, cache, scale, observability and recovery — the "invisible stack" where most of the work lives. The init chain carries all twelve as stable ids, so none is left to chance:
+
+`L01 Frontend` · `L02 APIs & backend logic` · `L03 Database & storage` · `L04 Authentication & permissions` · `L05 Hosting & deploy` · `L06 CI/CD & versioning` · `L07 Security` · `L08 Rate limiting` · `L09 Cache & CDN` · `L10 Load balancing & scale` · `L11 Observability: logs & errors` · `L12 Availability & recovery`
+
+| Command | Adds | Self-check |
+|---|---|---|
+| `/init:project-description` | an **Operational Profile**: deployment tier (`prototype` / `internal` / `public`, which proposes defaults), users, peak, availability, retention, compliance, and a decision per layer — `in` (with a target), `deferred` (with the trigger to revisit) or `n/a` (with the reason) | 12 rows, valid decisions, no blank reasons; rate limiting, scale and recovery quantified when `in`; Security never `n/a` |
+| `/init:user-stories` | an **Operations & Quality** area (and an **Operator** persona when the system must be deployed, monitored or restored); stories tagged `**Layers:** L08, L07` | every `in` layer → ≥ 1 story |
+| `/init:database-schema` | where each layer's data lives (a table, or a note such as "rate-limit counters in Redis") | — |
+| `/init:project-phases` | an **operations foundation** early, **production readiness** late, and a final **system verification** phase that checks the assembled system (journeys across all parts, load test, restore drill, a review of all twelve layers); tasks tagged `**Layers:**` | every `in` layer → ≥ 1 task; the plan ends with the verification phase |
+
+Design and rationale: [`docs/plans/production-layers.md`](docs/plans/production-layers.md).
+
 ### `/plan` — feature planning pipeline
 
 ```
@@ -333,6 +348,54 @@ Validated at preflight:
 - No `## Phase ...` heading outside that format (a malformed heading silently disappears from the run — preflight aborts before burning tokens)
 - Sub-phases as `### Phase N.M:` (do not become their own session)
 - Any other `## ` heading ends the previous phase's capture
+
+## `scripts/ralph.py` — live progress
+
+Since 0.5.0, `ralph.py` shows where a phase is while it runs, instead of staying silent until the session ends. It uses the same progress protocol as `ralph.sh`: the session runs with `--output-format stream-json`, and the prompt tells the agent to write `RALPH-TASK <n> START` before item *n* and `RALPH-TASK <n> DONE` once its code and tests are ready. ralph prints a line for each, with the item's title taken from the plan:
+
+```
+[12:41:44]   session started — the agent reads the conventions and sources first
+[12:45:21]   ▶ Starting task 1/7: Vendor the normalizer, tokenizer and stopwords  (+3m 37s)
+[12:46:29]     tests: 6 passed in 1.37s
+[12:46:31]   ✔ Finished task 1/7: Vendor the normalizer, tokenizer and stopwords  (took 1m 10s, 6 edits)
+```
+
+- A START with no DONE before the next one is closed as `no DONE marker`; items the agent never announced are reported as such, never merged silently.
+- On a retry the agent writes `RALPH-FIX: <what>` before each fix.
+- Test runs (the test-runner subagent, or `pytest` in a shell) print their pass/fail summary.
+- `--progress tasks` (default) · `tools` (also every edit and command) · `off`.
+- `.phases/logs/<phase>.log` keeps the progress lines and the agent's final reply — what discovered-work collection, usage-limit detection and the retry prompt read. The raw event stream goes to `<phase>.jsonl` beside it.
+
+## Appetite — an optional budget (`scripts/ralph.py`)
+
+Borrowed from Basecamp's [Shape Up](https://basecamp.com/shapeup): fix the time, let the scope vary. A plan may declare how much it is worth, and when the work outgrows that, **the developer — never the loop — decides what gives**. The budget is **optional**: with no line, or with `<!-- appetite: none -->`, everything runs exactly as before.
+
+One line, outside every phase (`/plan` and `/init:project-phases` ask for it and write it — `none` is a valid answer):
+
+```markdown
+<!-- appetite: phases=10 agent-minutes=120 -->
+```
+
+`ralph.py` checks three signals before every phase:
+
+| Signal | Fires when |
+|---|---|
+| plan growth | the plan has more **active** phases than `phases=` (a phase whose every task is cut doesn't count) |
+| time burn | agent-minutes spent, or projected (spent + average per finished phase × phases left), exceed `agent-minutes=` — only engine time counts, fix cycles included, usage-limit waits excluded (ledger: `.phases/appetite.json`) |
+| discovered work | a session put `RALPH-DISCOVERED: <what>` in its final reply — work needed but outside its phase (list: `.phases/discovered.md`) |
+
+Then it asks:
+
+| Choice | Effect |
+|---|---|
+| hammer the scope | pick tasks to cut; they become `- [-]` in the plan (neither pending nor done; agents are told to skip them) |
+| re-bet | new values + a mandatory reason, appended as `<!-- appetite-override: phases=12 reason="..." date=... -->` |
+| no-go *(discovered work)* | recorded as `<!-- no-go: ... -->` and sent with every later prompt, so it isn't rediscovered |
+| stop | circuit breaker: the remaining phases stay pending |
+
+Without a terminal to ask (background runs, pipes), or with `--on-budget stop`, ralph stops with **exit code 3** and prints what to edit; `--yes` never answers this question. `--on-budget ignore` reports and continues. `--appetite-phases N` / `--appetite-minutes M` override the plan for one run.
+
+At planning time the same rule holds: `/plan` and `/init:project-phases` never append a phase past `phases=` — they ask you to hammer the scope, record a no-go, split the feature, or re-bet.
 
 ## Agents
 

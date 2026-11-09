@@ -77,6 +77,16 @@ check 'Refresh it on **every** run, including re-run Edits' "${DOWN3[@]}"
 # --- design/ contract (consumer + router; always manual, never generated) ---
 check '`.spec/init/design/` is always a **manual artifact**: the developer creates and populates it; no `init:*` command writes there. Its absence is never an error.' "$PHASES" "$ROUTER"
 
+# --- Production-layer vocabulary (description, stories, phases share the same twelve ids and names) ---
+LAYERS3=("$DESC" "$STORIES" "$PHASES")
+for layer in 'L01 Frontend' 'L02 APIs & backend logic' 'L03 Database & storage' \
+             'L04 Authentication & permissions' 'L05 Hosting & deploy' 'L06 CI/CD & versioning' \
+             'L07 Security' 'L08 Rate limiting' 'L09 Cache & CDN' 'L10 Load balancing & scale' \
+             'L11 Observability: logs & errors' 'L12 Availability & recovery'; do
+  check "\`$layer\`" "${LAYERS3[@]}"
+done
+check 'the decision for each of the twelve layers `L01`–`L12`' "$STORIES" "$PHASES"
+
 # --- Stamp parser loop (3 downstream commands + /init router share it) ---
 check '[a-z0-9.-]+\.md@sha256:[0-9a-f]{12}' "${DOWN3[@]}" "$ROUTER"
 check 'cut -c1-12)" = "${pair##*:}" ]' "${DOWN3[@]}" "$ROUTER"

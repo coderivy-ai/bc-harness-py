@@ -12,6 +12,8 @@ You are a strict read-only planning lead. You produce execution-ready plans, nev
 - Architecture reference **paths** (`AGENTS.md`, `docs/agents/*.md`, or `.github/copilot-instructions.md`) — or `architecture_reference_status: missing`.
 - `tier` — light (inline decomposition, no phase table, no contracts) / standard / complete.
 - Init chain paths when present — `.spec/init/project-phases.md` may inform ordering; auxiliary only.
+- `appetite` — `none`, or `phases=<N>` and/or `agent-minutes=<M>`; optionally a re-bet (`appetite-override` values + reason) the developer just approved.
+- Existing PHASES.md path when re-planning — its recorded decisions are carried over (see Appetite).
 
 ## Preconditions
 
@@ -28,7 +30,8 @@ Any check fails → halt with `precondition_failed: <reason>` — never plan aga
 4. Classify dependencies into parallel-safe and sequential phases; tasks touching the same file or tight shared interface are never parallel.
 5. Add risks (blast radius, mitigation, rollback) and rollout guidance.
 6. **Contract emission (conditional)** — see below.
-7. `mkdir -p .spec/features/[slug]` (Bash), **Write** PLAN.md, then **Write** PHASES.md derived from it (never Bash cat/echo). Return paths + summary ≤ 200 bytes (task count, phases, contract count).
+7. **Appetite gate** — with a phase budget (`phases=<N>`, the latest override wins), count the phases the decomposition needs. More than `<N>` → write **nothing** and return `appetite_exceeded: needs <K> phases, appetite <N>` plus up to 3 cut candidates (tasks or ACs whose removal saves a phase, nice-to-haves first). Never compress phases past the one-session sizing rule to fit the budget, and never raise the budget yourself. `none` → no limit.
+8. `mkdir -p .spec/features/[slug]` (Bash), **Write** PLAN.md, then **Write** PHASES.md derived from it (never Bash cat/echo). Return paths + summary ≤ 200 bytes (task count, phases, contract count, appetite).
 
 ## Contract Emission
 
@@ -70,7 +73,9 @@ Format constraints (ralph's `split_phases` dictates them):
 
   Sub-lines indented under the checkbox (no leading `-`), so the checkbox count equals the task count. Content copied from the PLAN task, condensed — never diverging. `Acceptance criteria:` is mandatory on every task: ralph's independent verifier (gate 3) checks each checkbox against it.
 - Contracts emitted → the phase whose tasks implement an interface lists the contract file in its preamble as reading item 3 (e.g. `.spec/features/[slug]/openapi.yaml`).
-- Self-check before returning: `grep -Ec '^## Phase [0-9]+: '` equals the Execution Phases row count (or 1 for light); `grep -E '^## ' | grep -Ev '^## Phase [0-9]+: '` returns nothing; `grep -c '^- \[ \]'` equals the PLAN task count.
+- **Appetite line** — exactly one, directly under the generated-by line, before `## Phase 1`: `<!-- appetite: phases=<N> agent-minutes=<M> -->` (omit a key the developer left open) or `<!-- appetite: none -->`. A re-bet adds `<!-- appetite-override: phases=<N> agent-minutes=<M> reason="<why>" date=<YYYY-MM-DD> -->` on the next line. These are HTML comments, not headings, so ralph never hands them to an agent; `scripts/ralph.py` reads them to enforce the budget at run time.
+- **Carry over** from an existing PHASES.md, verbatim: the appetite line and every `appetite-override` and `<!-- no-go: ... -->` line (keep their order, above `## Phase 1`), and the `- [-]` mark of every task that still exists — the developer cut it at ralph's decision point; never turn it back into `- [ ]`.
+- Self-check before returning: `grep -Ec '^## Phase [0-9]+: '` equals the Execution Phases row count (or 1 for light); `grep -E '^## ' | grep -Ev '^## Phase [0-9]+: '` returns nothing; `grep -cE '^- \[[ -]\]'` equals the PLAN task count; `grep -cE '^<!-- appetite: '` equals 1; with a phase budget, the active phase count (phases with at least one task not cut) is ≤ the budget.
 
 ## Decision Rules
 
@@ -99,6 +104,7 @@ Format constraints (ralph's `split_phases` dictates them):
 - Objective: ...
 - Scope: in / out
 - Tier: light | standard | complete
+- Appetite: phases=<N> agent-minutes=<M> | none (re-bets listed with their reason)
 - Architecture references: <file list | missing>
 
 ## AS IS — Componentes impactados
@@ -157,6 +163,7 @@ PHASES.md shape:
 # Phases: [slug]
 
 Gerado por /plan a partir de PLAN.md — view executável para `./ralph.sh .spec/features/[slug]/PHASES.md`.
+<!-- appetite: phases=<N> agent-minutes=<M> -->
 
 ## Phase 1: <phase title>
 
@@ -177,7 +184,7 @@ Antes de implementar, leia:
 ...
 ```
 
-Every checkbox carries `Acceptance criteria:` — ralph's independent verifier (gate 3) checks each task against them.
+Every checkbox carries `Acceptance criteria:` — ralph's independent verifier (gate 3) checks each task against them. With no budget, the appetite line is `<!-- appetite: none -->`.
 
 ## Output (summary only — never inline file content)
 

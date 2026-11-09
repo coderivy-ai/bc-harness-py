@@ -31,6 +31,7 @@ Before asking anything, read **`.spec/init/project-description.md`** and **`.spe
 
 - If either file is missing, stop and tell the developer to run `init:project-description` and/or `init:user-stories` first.
 - Extract: the core concepts (the nouns → tables), the workflows and stories (the fields, states, and relationships), the user types (auth/roles), and any limits or numbers stated (→ column constraints).
+- Extract from the **Operational Profile** the production layers marked `in` that need persistence — rate-limit counters (L08), audit or security events (L07), cached data (L09), backup metadata and retention (L12), job or event queues.
 - Extract the **framework and ORM** from the project description's Tech Stack section — they drive the naming conventions below. Confirm against the codebase manifest (`pyproject.toml`, `package.json`, `pyproject.toml`, `go.mod`, `Gemfile`, …) when one exists.
 - Also scan any other files already under `.spec/` for schema decisions already made, and inspect the project for an existing schema (migrations directory, ORM models/entities, `schema.prisma`, `*.sql` files) so you extend rather than contradict what's there.
 
@@ -188,6 +189,8 @@ Build the coverage table for the close-out report:
 | <Concept> | users, user_profiles |
 | <Concept> | — not persisted: <reason> |
 
+**Production layers.** For each `in` layer of the Operational Profile that needs persistence (see step 1), either model it as tables, or add one line to `## Notes & Conventions` saying where that data lives instead and why — e.g. "Rate-limit counters (L08) live in Redis, not in the database: they are short-lived and per-process counters would break behind a load balancer (L10)". The retention period of the profile (L12) becomes a note on the tables it governs. No new table is invented for a `deferred` or `n/a` layer.
+
 ### 5. Self-checks (run until green)
 
 After writing, run these checks. Any failure → fix the document via Edit and re-run until all pass. Never report completion with a failing check.
@@ -218,5 +221,6 @@ After writing, report:
 - The path written.
 - A count of tables broken down as: domain tables, lookup tables, pivots.
 - The coverage table from step 4 (Key Concept | Table(s)) — every concept persisted or noted as not persisted.
+- For each `in` production layer that needs persistence: its table(s), or the note saying where its data lives.
 - Self-checks: all green — list any check that initially failed and how it was fixed (Red → Green).
 - Any open questions still needing the developer's decision.

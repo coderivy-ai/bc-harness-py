@@ -22,6 +22,7 @@ Read the existing project description and produce a single document at **`.spec/
 2. Groups functionality into **feature areas**.
 3. Writes **user stories** in the `As a / I want to / So that` form, each with concrete **acceptance criteria** and an **expected result**.
 4. Assigns a **priority** to each story and tracks status in an appendix table.
+5. Turns every production layer the Operational Profile marks `in` into testable stories, tagged with its `Lnn` id.
 
 ## Process
 
@@ -30,7 +31,7 @@ Read the existing project description and produce a single document at **`.spec/
 Before asking anything, read **`.spec/init/project-description.md`**. This is the input to this command.
 
 - If the file is missing, stop and tell the developer to run `init:project-description` first.
-- Extract from it: the user types, core concepts, core workflows, tech stack constraints, and the MVP boundary.
+- Extract from it: the user types, core concepts, core workflows, tech stack constraints, the MVP boundary, and the **Operational Profile** (deployment tier, profile items, and the decision for each of the twelve layers `L01`–`L12`).
 - Also scan any other files already under `.spec/` for decisions already made.
 
 Match the **language** of the project description (write the stories in the same language the developer used).
@@ -43,6 +44,7 @@ Re-running this command must **update** the existing document, never rebuild it 
 - Interview only about **deltas**: workflows or concepts added to the description since, new gaps, contradictions. Never re-ask what the document already answers.
 - Update via **Edit**, not a full rewrite. Preserve every existing `US-x.y` ID and feature-area number: a new story takes the next free ID in its area, a new area takes the next `## N.` at the end; never renumber. Update the appendix by appending rows — existing rows keep their IDs.
 - A story or section the developer deleted stays deleted — restore it only if the developer explicitly confirms.
+- A document written before the Operational Profile existed gains the **Operations & Quality** area and the `**Layers:**` lines on its next re-run; existing stories keep their IDs and only receive a `**Layers:**` line where they realise a layer.
 
 Line 3 of the existing file is its **input stamp** (see step 3). Verify it before interviewing:
 
@@ -63,7 +65,7 @@ Derive as many stories as you can directly from the description, then find what'
 - **Persona boundaries** — who can do what; overlaps and permissions.
 - **MVP vs deferred** — which stories are in the first version; what is explicitly out.
 - **Priority** — which flows are must-have (High) vs nice-to-have (Medium/Low).
-- **Acceptance edge cases** — limits, states, failure paths that make a story testable.
+- **Acceptance edge cases** — limits, states, failure paths that make a story testable — including, for every production layer marked `in`, its limits, failure paths and recovery paths (what a throttled request returns, what is logged, how a restore is proven).
 - **Missing flows** — anything implied by the concepts/workflows but not yet a story.
 
 Use `AskUserQuestion` for discrete decisions with clear options (e.g. priority, in/out of MVP). Ask real open questions in plain text when the answer is not a menu. Batch related questions; don't drip one at a time. When something stays undecided, mark it as an open question rather than inventing an answer.
@@ -93,6 +95,7 @@ Write to `.spec/init/user-stories.md` (create the `.spec/init/` directories if m
 **As a** <persona>
 **I want to** <capability>
 **So that** <benefit>
+**Layers:** <Lnn, Lnn — only on a story that realises a production layer; omit the line otherwise>
 
 **Acceptance Criteria:**
 - [ ] <specific, testable condition>
@@ -125,6 +128,9 @@ Rules for the document:
 - Every story uses the full `As a / I want to / So that` triple, an **Acceptance Criteria** checkbox list, and an **Expected Result** line.
 - Acceptance criteria must be **concrete and testable** — state limits, states, and failure paths (e.g. "reset link valid for 60 minutes", "image max size 5MB"), not vague intent.
 - Cover every user type and every core workflow from the project description. No invented features — keep each story traceable to the description or a developer decision.
+- **Production layers.** Every layer the Operational Profile marks `in` is realised by at least one story, and that story carries a `**Layers:**` line right after the `So that` line, listing the layer ids it realises (`**Layers:** L08, L07`). Feature stories carry it too where they realise L01–L04 (e.g. sign-in → `L04`). Layers the functional stories don't cover — typically L05–L12 — get their stories in a feature area named **Operations & Quality** (the next free `## N.`). Their acceptance criteria are as concrete as any other: "the 6th sign-in attempt within 1 minute from one IP returns 429 with `Retry-After`", "every request logs one JSON line with a request id", "a restore of last night's backup reproduces the data". `deferred` and `n/a` layers get no story.
+- The twelve layers, with the ids and names the whole init chain shares: `L01 Frontend` · `L02 APIs & backend logic` · `L03 Database & storage` · `L04 Authentication & permissions` · `L05 Hosting & deploy` · `L06 CI/CD & versioning` · `L07 Security` · `L08 Rate limiting` · `L09 Cache & CDN` · `L10 Load balancing & scale` · `L11 Observability: logs & errors` · `L12 Availability & recovery`.
+- **Operator persona.** When L05, L06, L11 or L12 is `in`, `**User Types:**` includes the person who deploys, monitors and restores the system — an **Operator** — unless the description already gives that job to an existing persona; the operational stories use that persona.
 - The **appendix table** lists every story with its priority and status (`Pending` by default). Order roughly by priority.
 - If gaps remain unresolved, add a short `## Open Questions` section before the appendix. Otherwise omit it.
 
@@ -142,6 +148,17 @@ For each workflow, name the story IDs that cover it. Only two outcomes are accep
 - **Excluded** — the developer explicitly decided not to cover it. Record the reason; the decision must come from the interview, never assumed.
 
 A workflow with no stories and no recorded decision is a gap: add the missing stories (or ask the developer) before closing out.
+
+The same applies to the **production layers**. List the layers and their decisions mechanically, then name the stories whose `**Layers:**` line covers each `in` layer; `deferred` and `n/a` layers are listed with the description's reason and need no story:
+
+```bash
+grep -E '^\| L[0-9]{2} \|' .spec/init/project-description.md
+```
+
+| Layer | Stories |
+|-------|---------|
+| L08 Rate limiting | US-9.1 |
+| L09 Cache & CDN | — deferred: <reason from the description> |
 
 Build the coverage table for the close-out report:
 
@@ -169,6 +186,11 @@ STORIES=$(grep -cE '^### US-[0-9]+\.[0-9]+:' "$F"); [ "$STORIES" -ge 1 ]
 # body story IDs == appendix table IDs (diff must be empty)
 diff <(grep -oE '^### US-[0-9]+\.[0-9]+' "$F" | sed 's/### //' | sort -u) \
      <(grep -oE '^\| US-[0-9]+\.[0-9]+ ' "$F" | grep -oE 'US-[0-9]+\.[0-9]+' | sort -u)
+# layer coverage: every layer the profile marks `in` is on >=1 **Layers:** line (loop must print nothing)
+IN=$(grep -E '^\| L[0-9]{2} \|' .spec/init/project-description.md | awk -F'|' '{id=$2; gsub(/ /,"",id); d=$4; gsub(/ /,"",d); if (d=="in") print id}')
+for l in $IN; do grep -E '^\*\*Layers:\*\*' "$F" | grep -qw "$l" || echo "layer not covered by a story: $l"; done
+# **Layers:** lines name only valid ids (must print nothing)
+grep -E '^\*\*Layers:\*\*' "$F" | grep -oE 'L[0-9]+' | grep -vxE 'L(0[1-9]|1[0-2])' || true
 ```
 
 ### 6. Close out
@@ -178,5 +200,6 @@ After writing, report:
 - The path written.
 - The count of stories and how many are High priority.
 - The coverage table from step 4 (Workflow | Stories) — every workflow covered or explicitly excluded.
+- The layer coverage table from step 4 (Layer | Stories) — every `in` layer covered; `deferred`/`n/a` layers with their reason.
 - Self-checks: all green — list any check that initially failed and how it was fixed (Red → Green).
 - Any open questions still needing the developer's decision.

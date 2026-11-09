@@ -1122,6 +1122,7 @@ Para cada item:
 - Testes e fixtures/factories devem criar todas as dependencias necessarias
 - Nomes de classes, arquivos e metodos devem seguir EXATAMENTE o que esta descrito
 - Nao pule nenhum item marcado com [ ]
+- Itens marcados com [-] foram cortados do escopo pelo desenvolvedor: nao os implemente
 - Ao final, valide que toda a suite de testes da fase passa
 
 ## Fase a implementar

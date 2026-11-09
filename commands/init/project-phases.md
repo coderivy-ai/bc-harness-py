@@ -25,6 +25,7 @@ Read the existing spec and produce a single document at **`.spec/init/project-ph
 3. Gives each task concrete **acceptance criteria** and, where the task carries business logic, the **automated feature tests** to be generated as its acceptance gate.
 4. Marks tasks **already completed in the codebase** as `[x]`.
 5. Orders the work **foundation-first**, then feature flows.
+6. Builds and **verifies** every production layer the Operational Profile marks `in` — an operations foundation early, production readiness late, and a final phase that checks the assembled system.
 
 ## Process
 
@@ -32,8 +33,8 @@ Read the existing spec and produce a single document at **`.spec/init/project-ph
 
 Before asking anything, read the inputs in this order:
 
-- **`.spec/init/project-description.md`** — scope, tech stack, core workflows.
-- **`.spec/init/user-stories.md`** — the stories, acceptance criteria, priorities.
+- **`.spec/init/project-description.md`** — scope, tech stack, core workflows, and the **Operational Profile** (deployment tier, profile items, and the decision for each of the twelve layers `L01`–`L12`: `in`, `deferred` or `n/a`).
+- **`.spec/init/user-stories.md`** — the stories, acceptance criteria, priorities, including the **Operations & Quality** stories and every story's `**Layers:**` line.
 - **`.spec/init/database-schema.md`** — every table, lookup, pivot, relationship.
 - **`.spec/init/design/`** — if this directory exists, it holds the **UI/design specs** (mockups, screen definitions, component references, images). Read it. Every task that builds a screen or component **must** point at its design reference, and its implementation must be **faithful to the proposed design**. `.spec/init/design/` is always a **manual artifact**: the developer creates and populates it; no `init:*` command writes there. Its absence is never an error.
 
@@ -61,6 +62,7 @@ Re-running this command must **update** the existing document, never rebuild it 
 - Interview only about **deltas**: stories or tables added upstream since the last run, new gaps, contradictions. Never re-ask what the document already answers.
 - Update via **Edit**, not a full rewrite. Preserve every existing `Phase N` / `Phase N.M` number: new phases and sub-phases take the next number at the end (see Numbering); never renumber — agents are handed phases by number.
 - Never flip a task the developer marked `[x]` back to `[ ]` without explicit confirmation. Codebase re-inspection (step 2) may add new `[x]` marks as usual.
+- The appetite line, every `appetite-override` and `<!-- no-go: ... -->` line, and every task marked `- [-]` (cut by the developer at ralph's decision point) are decisions too: keep them verbatim, and never turn a `[-]` back into `[ ]` without explicit confirmation.
 - A phase, task, or section the developer deleted stays deleted — restore it only if the developer explicitly confirms.
 
 Line 3 of the existing file is its **input stamp** (see step 4). Verify it before interviewing:
@@ -93,6 +95,7 @@ Derive as much of the plan as you can directly from the docs, then ask the devel
 - **MVP cut line** — which phases are in the first release vs deferred.
 - **Ambiguous scope** — flows implied but not fully specified in the stories.
 - **Design coverage** — screens with no design reference: build to a sensible default, or wait for design?
+- **Appetite** — an optional budget for the build: a number of phases and/or agent-minutes, or **no budget**. Offer the phase count of the draft plan as the default, a custom value, and `none`. Ask only on the first run; afterwards the recorded line answers it (see Appetite below).
 
 Use `AskUserQuestion` for discrete decisions with clear options. Ask real open questions in plain text when the answer is not a menu. Batch related questions; don't drip one at a time. When something stays undecided, mark it as an open question rather than inventing scope.
 
@@ -108,6 +111,24 @@ Order the phases so that **foundation work precedes feature flows**. The early p
 
 Only **after** the foundation is in place do the phases start implementing the **project flows** (auth, then each feature area / core workflow, feature by feature).
 
+### Production layers (from the Operational Profile)
+
+The twelve layers, with the ids and names the whole init chain shares: `L01 Frontend` · `L02 APIs & backend logic` · `L03 Database & storage` · `L04 Authentication & permissions` · `L05 Hosting & deploy` · `L06 CI/CD & versioning` · `L07 Security` · `L08 Rate limiting` · `L09 Cache & CDN` · `L10 Load balancing & scale` · `L11 Observability: logs & errors` · `L12 Availability & recovery`.
+
+Every layer the profile marks `in` is built **and verified** by the plan; `deferred` and `n/a` layers get no tasks. Place the work by when it is cheapest to get right:
+
+1. **Operations foundation** — right after the database and models foundation: the layers that are cheap early and expensive late — the CI pipeline (L06), configuration and secrets with no production defaults (L07), structured logging and the error envelope (L11), a health endpoint. Instrument from day one.
+2. **Feature flows** — as above; a task that realises a layer carries `**Layers:**` (the sign-in task → `L04, L08`).
+3. **Production readiness** — near the end: deploy artefacts (L05), hardening and dependency audit (L07), caching (L09), statelessness (L10), backup and restore (L12).
+4. **System verification** — the **last** phase whenever any layer is `in`, titled `## Phase N: System verification` (in the plan's language, e.g. `Verificação do sistema`). Phase numbers never change, so when a re-run appends phases after an existing system-verification phase, it appends a new system-verification phase at the end as well — work added after the last check is unverified. Its tasks check the *assembled* system, not one phase's work: start the whole stack and run scripted journeys per persona across every part (frontend and API together); run the load test against the L10 threshold; run the backup → restore drill for L12; and a read-only **layer review** task that walks all twelve rows of the profile and reports, per layer, the evidence in the code or the gap. A green suite proves each phase; this phase proves the system.
+
+How each layer is verified:
+
+- **Testable in the suite** (L01–L04, L07, L08, L09, L11): feature tests like any business rule — e.g. "the 6th sign-in within 1 minute from one IP → 429 with `Retry-After`", "production settings with a default secret refuse to start", "every request logs one JSON line with a request id".
+- **Environment-bound** (L05, L06, L10, L12): acceptance criteria that run locally — "the image builds and `/health` answers 200 inside the container", "the pipeline file runs lint + tests and fails on red", "p95 < N ms at the profile's peak concurrency", "a restore reproduces the data". These live in the system-verification phase, so the per-phase test gate stays fast. When the tool a check needs is not available, the task ships the script plus the exact command to run it, and says so.
+
+Production-layer phases count toward the appetite like any other. When the plan does not fit, a layer that can move to `deferred` is a natural scope-hammering candidate — but the decision is recorded **upstream** in the Operational Profile (which marks the chain stale), never by silently dropping tasks here.
+
 ### Phase sizing (one agent session per phase)
 
 Size each phase so a single AI agent can implement it in **one focused session, within one context window** — big enough to be a coherent, shippable slice, small enough to fit comfortably without overflow.
@@ -117,6 +138,19 @@ Working heuristic: a phase (parent + all its sub-phases) covers **one feature ar
 - **Sub-phases count toward their parent phase's session.** A parent phase plus all its sub-phases together must still fit one session. If the total grows too large, split it into more top-level phases instead of overloading one parent.
 - Prefer more, well-scoped phases over a few oversized ones. **Any number of phases is fine** as long as each is detailed enough to implement everything in the description, stories, and schema with high quality and precision.
 - Keep each phase independently implementable and, where possible, independently verifiable.
+
+### Appetite (optional budget)
+
+The appetite is Shape Up's fixed time, variable scope, and it is **optional**: `none` is a valid answer and keeps the plan unlimited, exactly as without this section. It is one HTML-comment line on line 5, outside every phase:
+
+- a budget → `<!-- appetite: phases=<N> agent-minutes=<M> -->` (either key may be omitted)
+- no budget → `<!-- appetite: none -->`
+
+`scripts/ralph.py` enforces it while building — it stops before a phase when the work is projected to blow through the budget, or when a session reports work outside its phase, and asks. This command enforces it while **planning**:
+
+- **Never append a phase past the budget.** When the phases this run would add (new stories or tables upstream, gaps found in review) make the active phase count exceed the latest `phases=` value, stop and put the choice to the developer (AskUserQuestion): **hammer the scope** — mark lower-priority pending tasks `- [-]` (cut), so a phase drops out of the count, or leave the new work out; **no-go** — record the new work as `<!-- no-go: <what> -->` under the appetite lines instead of planning it; or **re-bet** — append `<!-- appetite-override: phases=<N> agent-minutes=<M> reason="<the developer's reason>" date=<YYYY-MM-DD> -->` under the appetite line. Never raise the budget without that line and its reason.
+- A phase counts as **active** unless every task in it is cut (`- [-]`); done phases still count — the budget covers the whole build.
+- With `none`, there is no phase limit.
 
 ### Numbering
 
@@ -137,6 +171,7 @@ The self-checks in step 5 enforce this format mechanically.
 - **Business-logic tasks** (rules, calculations, state transitions, permissions, validations, workflows) **must** specify the **automated feature tests** to generate. Tests **primarily assert business rules** — the limits, states, and edge cases from the stories and schema.
 - **Frontend-only tasks** (building a screen/component with no business logic) **do not require tests**, but **must** have acceptance criteria that can be validated (matches design reference, renders required elements/states, responsive/interaction behavior), plus a **Design ref** pointing at the relevant `.spec/init/design/` artifact.
 - Keep every task traceable to a story (`US-x.y`), a schema table, a workflow, or a design artifact. No invented scope.
+- A task that realises a production layer carries a `**Layers:**` line (`  - **Layers:** L07, L08`) next to its `**Traces:**`; the ids come from the stories it traces.
 
 ### 4. Write the document
 
@@ -147,12 +182,14 @@ Write to `.spec/init/project-phases.md` (create the `.spec/init/` directories if
 
 <!-- inputs: project-description.md@sha256:<first 12 chars> user-stories.md@sha256:<first 12 chars> database-schema.md@sha256:<first 12 chars> -->
 
+<!-- appetite: phases=<N> agent-minutes=<M> -->
+
 ## Overview
 
-<1–2 paragraphs: the build strategy at a glance — foundation-first, then feature flows. Note how many phases, the MVP cut line, and that phases are referenced by number when handed to agents.>
+<1–2 paragraphs: the build strategy at a glance — foundation-first, then feature flows. Note how many phases, the MVP cut line, the appetite (or that there is none), and that phases are referenced by number when handed to agents.>
 
 **Conventions:**
-- `[ ]` pending · `[x]` done in the codebase.
+- `[ ]` pending · `[x]` done in the codebase · `[-]` cut from scope by the developer.
 - Phases and sub-phases are numbered (`Phase 1`, `Phase 5.3`) for reference by AI agents.
 - Business-logic tasks list the **feature tests** to generate; frontend-only tasks list validatable **acceptance criteria** and a **Design ref**.
 
@@ -171,6 +208,7 @@ Write to `.spec/init/project-phases.md` (create the `.spec/init/` directories if
   - **Feature tests:** <test name → what business rule it asserts> *(omit for frontend-only tasks)*
   - **Design ref:** <path under .spec/init/design/> *(only for screen/component tasks)*
   - **Traces:** <US-x.y / table / workflow>
+  - **Layers:** <Lnn, Lnn> *(only for tasks that realise a production layer)*
 
 - [x] **Task:** <already implemented in the codebase>
   - ...
@@ -191,6 +229,7 @@ Write to `.spec/init/project-phases.md` (create the `.spec/init/` directories if
 Rules for the document:
 
 - **Title** = project name + `— Project Phases`.
+- **Line 5** is the appetite line — `<!-- appetite: none -->` when the developer chose no budget; `appetite-override` and `no-go` lines go directly under it, never inside a phase.
 - **Line 3** is the machine-owned **input stamp**: `<!-- inputs: project-description.md@sha256:<12 chars> user-stories.md@sha256:<12 chars> database-schema.md@sha256:<12 chars> -->`, each checksum being `sha256sum <file> | cut -c1-12` over the files as read in step 1. Refresh it on **every** run, including re-run Edits — the chain status uses it to detect drift. Never preserve a stale stamp as a "developer edit".
 - Foundation phases come first; models are relationship-complete out of the foundation.
 - Every phase (parent + its sub-phases) fits one agent session (see Phase sizing).
@@ -213,7 +252,7 @@ grep -Fq '**Conventions:**' "$F"
 # (both loops must print nothing)
 grep -E '^## Phase' "$F" | grep -vE '^## Phase [0-9]+: ' || true
 grep -E '^### Phase' "$F" | grep -vE '^### Phase [0-9]+\.[0-9]+: ' || true
-TASKS=$(grep -cE '^- \[[ x]\] \*\*Task:\*\*' "$F"); [ "$TASKS" -ge 1 ]
+TASKS=$(grep -cE '^- \[[ x-]\] \*\*Task:\*\*' "$F"); [ "$TASKS" -ge 1 ]   # [-] = cut, still a task
 [ "$TASKS" -eq "$(grep -c '\*\*Acceptance criteria:\*\*' "$F")" ]   # every task has criteria
 [ "$TASKS" -eq "$(grep -c '\*\*Traces:\*\*' "$F")" ]                # every task is traceable
 # coverage: every story ID in the user-stories appendix appears in >=1 **Traces:** line
@@ -225,6 +264,19 @@ done
 for t in $(grep -E '^Table [a-z0-9_]+ \{' .spec/init/database-schema.md | cut -d' ' -f2 | sort -u); do
   grep -qw "$t" "$F" || echo "table not covered: $t"
 done
+# appetite: recorded exactly once, on line 5 (a budget or `none`)
+sed -n '5p' "$F" | grep -qE '^<!-- appetite: '
+[ "$(grep -cE '^<!-- appetite: ' "$F")" -eq 1 ]
+# with a phase budget: active phases (at least one task not cut) <= the latest phases= value
+A=$(grep -E '^<!-- appetite(-override)?: ' "$F" | grep -oE 'phases=[0-9]+' | tail -1 | cut -d= -f2)
+[ -z "$A" ] || [ "$(awk '/^## Phase [0-9]+: /{if(p&&(!t||l))n++;p=1;t=0;l=0;next} /^- \[/{t=1} /^- \[[ xX]\]/{l=1} END{if(p&&(!t||l))n++;print n+0}' "$F")" -le "$A" ]
+# production layers: every layer the profile marks `in` is on >=1 task's **Layers:** line (loop must print nothing)
+IN=$(grep -E '^\| L[0-9]{2} \|' .spec/init/project-description.md | awk -F'|' '{id=$2; gsub(/ /,"",id); d=$4; gsub(/ /,"",d); if (d=="in") print id}')
+for l in $IN; do grep -E '^ *- \*\*Layers:\*\*' "$F" | grep -qw "$l" || echo "layer not covered by a task: $l"; done
+# **Layers:** lines name only valid ids (must print nothing)
+grep -E '^ *- \*\*Layers:\*\*' "$F" | grep -oE 'L[0-9]+' | grep -vxE 'L(0[1-9]|1[0-2])' || true
+# any layer `in` -> the plan ends with a system-verification phase
+[ -z "$IN" ] || grep -E '^## Phase [0-9]+: ' "$F" | tail -1 | grep -qiE 'system verification|verifica'
 ```
 
 The two coverage loops are the enforcement of "cover everything": a story with no `**Traces:**` hit or a schema table mentioned nowhere in the plan means work was left unplanned. Fix by adding the missing tasks (or asking the developer) — never by deleting the story or the table from the upstream docs to silence the check.
@@ -234,7 +286,9 @@ The two coverage loops are the enforcement of "cover everything": a story with n
 After writing, report:
 
 - The path written.
-- Phase count, task count, and how many tasks are already `[x]`.
+- Phase count, task count, and how many tasks are already `[x]` (and cut `[-]`).
+- The appetite: active phases / budget and agent-minutes, or `none`; any re-bet or no-go recorded this run, with its reason.
+- The production layers: each `in` layer with the phase(s) that build and verify it; each `deferred` / `n/a` layer with its reason from the profile.
 - Coverage: confirm every story ID and every schema table passed the mechanical coverage loops (green), or list what was added to close the gaps.
 - The MVP cut line (which phase completes the first release).
 - Self-checks: all green — list any check that initially failed and how it was fixed (Red → Green).

@@ -2,6 +2,16 @@
 """
 ralph.py — phase orchestrator.
 
+Live progress (since 0.5.0). The engine runs with `--output-format stream-json`
+and the prompt carries the same progress protocol as ralph.sh: the agent writes
+`RALPH-TASK <n> START` before item n and `RALPH-TASK <n> DONE` when its code and
+tests are ready (n = position of the `- [ ]` item in the phase). ralph prints a
+"Starting" / "Finished" line for each, with the item's title from the plan, plus
+the test runs, while the phase is running. `--progress` picks how much: `tasks`
+(default), `tools` (also every edit and command) or `off`. The phase log
+(.phases/logs/<phase>.log) keeps the readable progress lines and the agent's
+final reply; the raw event stream goes to <phase>.jsonl beside it.
+
 Reads a phase plan (docs/project-phases.md), splits it into individual phases,
 and feeds each one to Claude Code for implementation, retrying on failure and
 committing after each success.
@@ -20,6 +30,21 @@ script waits for the reset and re-runs the same attempt without consuming a
 retry (RALPH_MAX_LIMIT_WAITS, RALPH_LIMIT_WAIT_DEFAULT, RALPH_LIMIT_BUFFER).
 Pass --no-limit-wait (or RALPH_NO_LIMIT_WAIT=1) to stop at once instead; the phase
 stays pending and no retry is consumed.
+
+Appetite (Shape Up's fixed time, variable scope). A plan may declare a budget on
+a line of its own, anywhere outside the phases:
+    <!-- appetite: phases=10 agent-minutes=120 -->
+The budget is optional: with no line, or with `<!-- appetite: none -->` (a recorded
+choice), ralph runs exactly as before, without any limit.
+Before every phase the script checks three signals — the plan has more active
+phases than the appetite, the projected agent time (spent + average per finished
+phase x phases left) exceeds it, or a session reported work outside its phase
+with a `RALPH-DISCOVERED: ...` line — and then asks you to decide: hammer the
+scope (mark tasks `- [-]`, cut), record a no-go, re-bet (an
+`<!-- appetite-override: ... reason="..." -->` line), or stop. Without a
+terminal it stops with exit code 3 and leaves the phase pending; --yes never
+answers this question. --on-budget ask|stop|ignore changes that, and
+--appetite-phases / --appetite-minutes override the plan's values for one run.
 
 Gates implemented here:
     0. the engine actually finished
@@ -40,6 +65,7 @@ Usage:
     python ralph.py --no-git                         # don't run any git command
     python ralph.py --test-cmd "pytest -q"           # override gate 2
     python ralph.py --yes                            # no confirmation prompt
+    python ralph.py --progress tools                 # also show every edit and command
 
 After every phase it prints the files that were added, modified and removed, so
 you can see what the phase produced without needing git.
@@ -53,6 +79,7 @@ Prerequisites:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -68,7 +95,14 @@ LOG_DIR = PHASES_DIR / "logs"
 PROMPT_DIR = PHASES_DIR / "prompts"
 MANIFEST = PHASES_DIR / "manifest.txt"
 PROGRESS_FILE = PHASES_DIR / ".progress"
+APPETITE_LEDGER = PHASES_DIR / "appetite.json"   # agent time spent, per plan and phase
+DISCOVERED_FILE = PHASES_DIR / "discovered.md"   # work reported outside its phase
+# Files that carry state across runs and must survive the re-split of .phases/.
+PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE)
+BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
+ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
+PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 
 # bc-harness's contract is `## Phase N: Title`. Earlier Beer-and-Code repos used
 # an em-dash, so both are accepted — but a heading that deviates further (wrong
@@ -328,14 +362,16 @@ def split_phases(input_file: Path) -> list[Phase]:
     """Split the plan on '## Phase N' headings into one file per phase."""
     log(f"Splitting {input_file} into phases...")
 
-    # Preserve .progress across re-splits so a resumed run skips finished phases.
-    previous_progress = PROGRESS_FILE.read_text(encoding="utf-8") if PROGRESS_FILE.is_file() else ""
+    # Preserve run state across re-splits: .progress so a resumed run skips finished
+    # phases, the appetite ledger so spent time is not forgotten, and the list of
+    # discovered work so an undecided item is not silently dropped.
+    preserved = {p: p.read_bytes() for p in PRESERVED_STATE if p.is_file()}
     if PHASES_DIR.exists():
         shutil.rmtree(PHASES_DIR)
     for d in (PHASES_DIR, LOG_DIR, PROMPT_DIR):
         d.mkdir(parents=True, exist_ok=True)
-    if previous_progress:
-        PROGRESS_FILE.write_text(previous_progress, encoding="utf-8")
+    for path, data in preserved.items():
+        path.write_bytes(data)
 
     phases: list[Phase] = []
     current: Path | None = None
@@ -399,6 +435,24 @@ For each item:
 4. If a test fails, fix the code and run again
 5. Only move to the next item once its tests pass
 
+## Progress protocol (mandatory)
+The orchestrator reads your output while you work to show the developer which
+item of this phase you are on. The channel is plain text and needs no tool:
+write, as a standalone line of your reply,
+
+    RALPH-TASK <n> START     before you start item n
+    RALPH-TASK <n> DONE      once the code AND the tests of item n are ready
+
+where `<n>` is the position of the `- [ ]` item in this phase (1 for the first,
+2 for the second, and so on; items marked [-] and [x] are not counted).
+
+Rules:
+- work on one item at a time, in order;
+- write START before any reading or editing for that item, and DONE only when
+  it is really finished;
+- never write DONE for an item you did not implement;
+- both lines are mandatory, even for a small item and for the last one.
+
 ## Mandatory rules
 - READ CLAUDE.md before starting — it contains the project's conventions
 - Use the project's own environment for every command (for Python, the .venv
@@ -407,6 +461,7 @@ For each item:
 - Class, file and method names must follow EXACTLY what the phase describes —
   later phases refer to them by name
 - Do not skip any item marked with [ ]
+- Items marked [-] were cut from scope by the developer: do not implement them
 - Test fixtures must create all their own dependencies, not assume prior state
 - At the end, use the test-runner subagent to validate that the whole suite passes
 
@@ -414,8 +469,22 @@ The orchestrator re-runs the suite itself after you finish, outside this
 session. A phase does not pass because you believe it does — so if you cannot
 get the suite green, say so plainly rather than reporting success.
 
+## Work you discover outside this phase
+If you find work that is needed but is not part of this phase — an endpoint or
+field the code depends on that does not exist, a rule the spec never states, a
+gap between the plan and the code — do NOT implement it and do NOT stop to ask.
+Build everything else you can, and in your FINAL reply put one standalone line
+per item, exactly in this form:
+RALPH-DISCOVERED: <what is missing, and which task needs it>
+The developer decides whether it gets planned or becomes a no-go.
+{no_gos}
 ## Phase to implement
 {phase_body}
+"""
+
+NO_GOS_SECTION = """
+## No-gos (excluded on purpose — never implement these, never report them again)
+{items}
 """
 
 RETRY_TEMPLATE = """The previous implementation attempt failed. Fix the errors.
@@ -426,15 +495,20 @@ Output from the failed run:
 ```
 
 Fix the code so that the full test suite passes. Re-run the tests after each fix.
+
+Before each fix, write one standalone line so the developer can follow along:
+RALPH-FIX: <what you are fixing>
 """
 
 
 def build_prompt(phase: Phase, input_file: Path) -> Path:
     prompt_path = PROMPT_DIR / f"{phase.path.stem}.txt"
+    no_gos = read_no_gos(input_file)
     prompt_path.write_text(
         PROMPT_TEMPLATE.format(
             input_file=input_file.as_posix(),
             phase_body=phase.path.read_text(encoding="utf-8"),
+            no_gos=NO_GOS_SECTION.format(items="\n".join(f"- {n}" for n in no_gos)) if no_gos else "",
         ),
         encoding="utf-8",
     )
@@ -447,7 +521,9 @@ def build_retry_prompt(phase: Phase, output: str) -> Path:
     return prompt_path
 
 
-def run_engine(engine: str, prompt_path: Path, log_path: Path, dry_run: bool) -> bool:
+def run_engine(
+    engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None
+) -> bool:
     if dry_run:
         log(f"[dry-run] would invoke {engine} with {prompt_path} ({prompt_path.stat().st_size} bytes)")
         log_path.write_text("[dry-run] no engine invoked\n", encoding="utf-8")
@@ -474,11 +550,15 @@ def run_engine(engine: str, prompt_path: Path, log_path: Path, dry_run: bool) ->
         exe,
         "--dangerously-skip-permissions",
         "-p",
-        "--output-format", "text",
+        "--output-format", "stream-json",
         "--verbose",
     ]
 
-    with log_path.open("w", encoding="utf-8") as logfh:
+    global ENGINE_SECONDS
+    engine_started = time.time()
+    events_path = log_path.with_suffix(".jsonl")
+    with log_path.open("w", encoding="utf-8") as logfh, \
+            events_path.open("w", encoding="utf-8") as evfh:
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -495,12 +575,225 @@ def run_engine(engine: str, prompt_path: Path, log_path: Path, dry_run: bool) ->
         proc.stdin.write(prompt)
         proc.stdin.close()
 
+        progress = StreamProgress(logfh, PROGRESS, tasks)
         for line in proc.stdout:
-            sys.stdout.write(line)
-            logfh.write(line)
+            evfh.write(line)
+            progress.feed(line)
         proc.wait()
+        progress.finish()
 
+    # Only the engine's own wall time counts against the appetite — never the
+    # time spent sleeping through a usage limit, which happens outside this call.
+    ENGINE_SECONDS += time.time() - engine_started
     return proc.returncode == 0
+
+
+# ---------------------------------------------------------------------------
+# Live progress. `claude -p --output-format text` prints nothing until the session
+# ends, so a phase looked frozen for its whole run. With stream-json every
+# assistant message and tool call arrives as one JSON line while it happens; this
+# turns them into a few readable lines. The phase log stays plain text — the
+# progress lines plus the final reply — because collect_discovered, the usage-
+# limit detector and the retry prompt all read it.
+# ---------------------------------------------------------------------------
+
+# The same markers ralph.sh reads (`task_protocol_block` there).
+_TASK_EVENT = re.compile(r"RALPH-TASK\s+(\d+)\s+(START|DONE)\b", re.IGNORECASE)
+_FIX_MARK = re.compile(r"^\s*[*`_]*RALPH-FIX[*`_]*\s*:\s*(.+?)[*`_]*\s*$", re.MULTILINE)
+_TASK_ITEM = re.compile(r"^\s*[-*]\s+\[ \]\s+(.+?)\s*$", re.MULTILINE)
+
+
+def task_titles(phase_text: str) -> list[str]:
+    """Titles of the phase's pending `- [ ]` items, in order — what RALPH-TASK <n> counts."""
+    titles = []
+    for raw in _TASK_ITEM.findall(phase_text):
+        title = re.sub(r"\*\*(?:Task|Tarefa)\s*:?\*\*\s*:?\s*", "", raw, flags=re.IGNORECASE)
+        title = title.replace("**", "").replace("`", "").strip()
+        titles.append(title if len(title) <= 80 else title[:77].rstrip() + "...")
+    return titles
+_TEST_SUMMARY = re.compile(
+    r"\b\d+ (?:passed|failed|errors?|skipped)\b(?:[^\n]*?\bin [\d.]+s)?", re.IGNORECASE
+)
+_EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+_SHELL_TOOLS = {"Bash", "PowerShell"}
+_AGENT_TOOLS = {"Task", "Agent"}
+
+
+def _block_text(content: object) -> str:
+    """Text of a message/tool_result `content`, which is a string or a list of blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+        )
+    return ""
+
+
+class StreamProgress:
+    """Reads Claude Code's stream-json output; prints progress, writes the text log."""
+
+    def __init__(self, logfh, level: str, tasks: list[str] | None = None) -> None:
+        self.logfh = logfh
+        self.level = level
+        self.titles = tasks or []
+        self.highest = 0               # highest item number announced so far
+        self.started = time.time()
+        self.tests: set[str] = set()   # tool_use ids of running test commands
+        self.edits = 0
+        self.result: str | None = None
+        # The task in progress: (label, number or None for a fix, started_at, edits at start).
+        self.current: tuple[str, int | None, float, int] | None = None
+
+    def _elapsed(self) -> str:
+        return format_duration(int(time.time() - self.started))
+
+    def _label(self, number: int) -> str:
+        total = f"/{len(self.titles)}" if self.titles else ""
+        title = self.titles[number - 1] if 0 < number <= len(self.titles) else ""
+        return f"task {number}{total}: {title}" if title else f"task {number}{total}"
+
+    def _close_task(self, implied: bool = False) -> None:
+        """Report the task in progress as finished."""
+        if self.current is None:
+            return
+        label, number, began, edits_before = self.current
+        took = format_duration(int(time.time() - began))
+        note = ", no DONE marker" if implied and number is not None else ""
+        self._emit(
+            f"✔ Finished {label}  (took {took}, {self.edits - edits_before} edits{note})", C.GREEN
+        )
+        self.current = None
+
+    def _open(self, label: str, number: int | None) -> None:
+        self._emit(f"▶ Starting {label}  (+{self._elapsed()})", C.YELLOW)
+        self.current = (label, number, time.time(), self.edits)
+
+    def _task_start(self, number: int) -> None:
+        if self.current and self.current[1] == number:
+            return                     # repeated START for the item already running
+        self._close_task(implied=True)
+        if number > self.highest + 1:
+            first, last = self.highest + 1, number - 1
+            which = f"task {first} was" if first == last else f"tasks {first}–{last} were"
+            self._emit(f"  ({which} not announced)", C.YELLOW)
+        self.highest = max(self.highest, number)
+        self._open(self._label(number), number)
+
+    def _task_done(self, number: int) -> None:
+        if self.current and self.current[1] == number:
+            self._close_task()
+            return
+        # DONE without a matching START: report it on its own.
+        self.highest = max(self.highest, number)
+        self._emit(f"✔ Finished {self._label(number)}", C.GREEN)
+
+    def _markers(self, text: str) -> None:
+        for number, kind in _TASK_EVENT.findall(text):
+            if kind.upper() == "START":
+                self._task_start(int(number))
+            else:
+                self._task_done(int(number))
+        for fix in _FIX_MARK.findall(text):
+            self._close_task(implied=True)
+            self._open(f"fix: {fix}", None)
+
+    def _emit(self, msg: str, color: str = "") -> None:
+        tail = C.OFF if color else ""
+        print(f"{C.BLUE}[{_stamp()}]{C.OFF}   {color}{msg}{tail}", flush=True)
+        self.logfh.write(f"[{_stamp()}]   {msg}\n")
+        self.logfh.flush()
+
+    def feed(self, raw: str) -> None:
+        line = raw.strip()
+        if not line:
+            return
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            event = None
+        if not isinstance(event, dict):
+            # Not an event — claude's own startup/error output. Pass it through.
+            sys.stdout.write(raw)
+            self.logfh.write(raw)
+            return
+        kind = event.get("type")
+        top_level = event.get("parent_tool_use_id") is None   # subagent chatter is skipped
+        if kind == "system" and event.get("subtype") == "init" and self.level != "off":
+            self._emit("session started — the agent reads the conventions and sources first")
+        elif kind == "assistant" and top_level:
+            for block in (event.get("message") or {}).get("content") or []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and self.level != "off":
+                    self._markers(block.get("text", ""))
+                elif block.get("type") == "tool_use":
+                    self._tool_use(block)
+        elif kind == "user" and top_level:
+            content = (event.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    self._tool_result(block)
+        elif kind == "result":
+            self.result = event.get("result") or ""
+            if event.get("is_error") or event.get("api_error_status"):
+                # Keep the raw event: the usage-limit detector matches api_error_status.
+                self.logfh.write(line + "\n")
+
+    def _tool_use(self, block: dict) -> None:
+        name = block.get("name", "")
+        args = block.get("input") or {}
+        if name in _EDIT_TOOLS:
+            self.edits += 1
+            if self.level == "tools":
+                target = args.get("file_path") or args.get("notebook_path") or ""
+                self._emit(f"  edit {self._short_path(target)}")
+        elif name in _AGENT_TOOLS:
+            sub = str(args.get("subagent_type", ""))
+            if "test" in sub:
+                self.tests.add(block.get("id", ""))
+                if self.level != "off":
+                    self._emit(f"  tests: running ({sub}) {args.get('description', '')}".rstrip())
+            elif self.level == "tools":
+                self._emit(f"  agent {sub or 'general'}: {args.get('description', '')}")
+        elif name in _SHELL_TOOLS:
+            command = str(args.get("command", "")).strip().splitlines()
+            first = command[0] if command else ""
+            if "pytest" in first:
+                self.tests.add(block.get("id", ""))
+                if self.level != "off":
+                    self._emit(f"  tests: {first[:100]}")
+            elif self.level == "tools":
+                self._emit(f"  $ {first[:100]}")
+
+    def _tool_result(self, block: dict) -> None:
+        tool_id = block.get("tool_use_id", "")
+        if tool_id not in self.tests:
+            return
+        self.tests.discard(tool_id)
+        if self.level == "off":
+            return
+        found = _TEST_SUMMARY.findall(_block_text(block.get("content")))
+        summary = found[-1] if found else "finished"
+        bad = re.search(r"failed|error", summary, re.IGNORECASE)
+        self._emit(f"  tests: {summary}", C.RED if bad else C.GREEN)
+
+    @staticmethod
+    def _short_path(path: str) -> str:
+        try:
+            return Path(path).resolve().relative_to(Path.cwd().resolve()).as_posix()
+        except (ValueError, OSError):
+            return path
+
+    def finish(self) -> None:
+        """Print and log the agent's final reply — what --output-format text used to show."""
+        if self.level != "off":
+            self._close_task(implied=True)
+            self._emit(f"engine finished (+{self._elapsed()}, {self.edits} edits)")
+        if self.result:
+            text = self.result if self.result.endswith("\n") else self.result + "\n"
+            sys.stdout.write(text)
+            self.logfh.write(text)
 
 
 # ---------------------------------------------------------------------------
@@ -599,12 +892,12 @@ def wait_for_reset(reset: datetime | None, wait_number: int) -> None:
 
 
 def run_engine_through_limits(
-    engine: str, prompt_path: Path, log_path: Path, dry_run: bool
+    engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None
 ) -> tuple[bool, bool]:
     """Run the engine, sleeping through usage limits. Returns (engine_ok, gave_up_on_limit)."""
     waits = 0
     while True:
-        ok = run_engine(engine, prompt_path, log_path, dry_run)
+        ok = run_engine(engine, prompt_path, log_path, dry_run, tasks)
         if dry_run or not log_path.is_file():
             return ok, False
         hit, reset = detect_usage_limit(log_path.read_text(encoding="utf-8", errors="replace"))
@@ -649,6 +942,384 @@ def mark_done(phase: Phase) -> None:
         fh.write(phase.filename + "\n")
 
 
+# ---------------------------------------------------------------------------
+# Appetite — Shape Up's fixed time, variable scope. The plan declares a budget;
+# three signals say when the work is about to blow through it; the developer,
+# never the loop, decides what gives: scope (cut tasks), a no-go, or the budget
+# itself (a re-bet that is written down, with its reason).
+# ---------------------------------------------------------------------------
+
+_META = re.compile(r"^\s*<!--\s*(appetite|appetite-override|no-go)\s*:\s*(.*?)\s*-->\s*$", re.IGNORECASE)
+_KV = re.compile(r'([A-Za-z-]+)=(?:"([^"]*)"|(\S+))')
+_TASK = re.compile(r"^\s*[-*]\s+\[([ xX-])\]")
+_PENDING_LINE = re.compile(r"^(\s*[-*]\s+)\[ \]")
+_DISCOVERED_MARK = re.compile(r"^\s*\**RALPH-DISCOVERED\**\s*:\s*(.+?)\s*$", re.MULTILINE)
+_DISCOVERED_ITEM = re.compile(r"^- \[(open|no-go|planned)\] (.+?) — found in (.+?) on (\S+)\s*$")
+
+
+@dataclass
+class Appetite:
+    phases: int | None = None
+    minutes: float | None = None
+    history: list[str] | None = None   # the declared line plus every re-bet, in order
+    none: bool = False                 # `<!-- appetite: none -->`: no budget, by explicit choice
+
+    @property
+    def declared(self) -> bool:
+        return self.phases is not None or self.minutes is not None
+
+
+def _read_lines(path: Path) -> tuple[list[str], str]:
+    raw = path.read_bytes().decode("utf-8", errors="replace")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    return raw.replace("\r\n", "\n").split("\n"), newline
+
+
+def _write_lines(path: Path, lines: list[str], newline: str) -> None:
+    path.write_bytes(newline.join(lines).encode("utf-8"))
+
+
+def read_appetite(input_file: Path, cli_phases: int | None, cli_minutes: float | None) -> Appetite:
+    """The plan's appetite line, updated by each appetite-override in order, then the CLI."""
+    appetite = Appetite(history=[])
+    if input_file.is_file():
+        for line in _read_lines(input_file)[0]:
+            meta = _META.match(line)
+            if not meta or meta.group(1).lower() == "no-go":
+                continue
+            appetite.history.append(f"{meta.group(1).lower()}: {meta.group(2)}")
+            if meta.group(2).strip().lower() == "none":
+                appetite.none = True
+                continue
+            for key, quoted, bare in _KV.findall(meta.group(2)):
+                value = quoted or bare
+                try:
+                    if key == "phases":
+                        appetite.phases = int(value)
+                    elif key == "agent-minutes":
+                        appetite.minutes = float(value)
+                except ValueError:
+                    warn(f"  ignoring unreadable appetite value {key}={value}")
+    if cli_phases is not None:
+        appetite.phases = cli_phases
+        appetite.history.append(f"--appetite-phases {cli_phases} (this run only)")
+    if cli_minutes is not None:
+        appetite.minutes = cli_minutes
+        appetite.history.append(f"--appetite-minutes {cli_minutes:g} (this run only)")
+    return appetite
+
+
+def read_no_gos(input_file: Path) -> list[str]:
+    if not input_file.is_file():
+        return []
+    found = []
+    for line in _read_lines(input_file)[0]:
+        meta = _META.match(line)
+        if meta and meta.group(1).lower() == "no-go":
+            found.append(meta.group(2))
+    return found
+
+
+def _insert_meta(input_file: Path, comment: str) -> None:
+    """Add a meta comment outside every phase: after the last one, else before Phase 1."""
+    lines, newline = _read_lines(input_file)
+    first_phase = next((i for i, l in enumerate(lines) if PHASE_HEADING.match(l)), len(lines))
+    metas = [i for i, l in enumerate(lines[:first_phase]) if _META.match(l)]
+    if metas:
+        lines.insert(metas[-1] + 1, comment)
+    else:
+        lines[first_phase:first_phase] = [comment, ""]
+    _write_lines(input_file, lines, newline)
+
+
+def phase_is_cut(phase: Phase) -> bool:
+    """A phase whose every task was cut (`- [-]`) no longer counts against the appetite."""
+    if not phase.path.is_file():
+        return False
+    marks = [m.group(1) for m in map(_TASK.match, phase.path.read_text(encoding="utf-8").splitlines()) if m]
+    return bool(marks) and all(mark == "-" for mark in marks)
+
+
+def active_phases(phases: list[Phase]) -> list[Phase]:
+    return [p for p in phases if not phase_is_cut(p)]
+
+
+def _load_ledger() -> dict:
+    if APPETITE_LEDGER.is_file():
+        try:
+            import json
+
+            return json.loads(APPETITE_LEDGER.read_text(encoding="utf-8"))
+        except ValueError:
+            warn(f"  {APPETITE_LEDGER} is unreadable — starting a new ledger")
+    return {"plans": {}}
+
+
+def record_engine_time(input_file: Path, phase: Phase, seconds: float) -> None:
+    import json
+
+    ledger = _load_ledger()
+    entry = ledger["plans"].setdefault(input_file.as_posix(), {}).setdefault(
+        phase.filename, {"seconds": 0.0, "runs": 0}
+    )
+    entry["seconds"] = round(entry["seconds"] + seconds, 1)
+    entry["runs"] += 1
+    PHASES_DIR.mkdir(parents=True, exist_ok=True)
+    APPETITE_LEDGER.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+
+
+@dataclass
+class BudgetStatus:
+    active: int
+    pending: int
+    spent_min: float
+    avg_min: float | None
+    projected_min: float | None
+    reasons: list[str]
+
+
+def budget_status(input_file: Path, all_phases: list[Phase], appetite: Appetite) -> BudgetStatus:
+    spent_by_phase = _load_ledger()["plans"].get(input_file.as_posix(), {})
+    spent = sum(e["seconds"] for e in spent_by_phase.values()) / 60
+    active = active_phases(all_phases)
+    pending = [p for p in active if not is_done(p)]
+    finished = [
+        spent_by_phase[p.filename]["seconds"] / 60
+        for p in active
+        if is_done(p) and spent_by_phase.get(p.filename, {}).get("seconds", 0) > 0
+    ]
+    avg = sum(finished) / len(finished) if finished else None
+    projected = spent + avg * len(pending) if avg is not None else None
+
+    reasons = []
+    if appetite.phases is not None and len(active) > appetite.phases:
+        reasons.append(
+            f"the plan has {len(active)} active phases, the appetite is {appetite.phases}"
+        )
+    if appetite.minutes is not None:
+        if spent > appetite.minutes:
+            reasons.append(f"{spent:.0f} agent-minutes spent, the appetite is {appetite.minutes:g}")
+        elif projected is not None and pending and projected > appetite.minutes:
+            reasons.append(
+                f"projected {projected:.0f} agent-minutes ({spent:.0f} spent + {avg:.1f} per phase "
+                f"x {len(pending)} left), the appetite is {appetite.minutes:g}"
+            )
+    return BudgetStatus(len(active), len(pending), spent, avg, projected, reasons)
+
+
+def print_budget_report(status: BudgetStatus, appetite: Appetite) -> None:
+    phases = f"{status.active}/{appetite.phases}" if appetite.phases is not None else f"{status.active}"
+    minutes = f"{status.spent_min:.0f}"
+    if appetite.minutes is not None:
+        minutes += f"/{appetite.minutes:g}"
+    if status.projected_min is not None:
+        minutes += f" (projected {status.projected_min:.0f})"
+    log(f"  appetite: phases {phases} · agent-minutes {minutes} · {status.pending} phase(s) left")
+
+
+class NoAnswer(Exception):
+    """Nobody is there to answer — stdin ended (a background run, a pipe, an IDE task)."""
+
+
+def _ask(prompt: str) -> str:
+    # isatty() is not proof that a person is present: under Git Bash it reports True
+    # for a run whose stdin will never deliver a line. End of input means "no one
+    # to ask", and the caller falls back to the safe, non-interactive stop.
+    try:
+        return input(prompt)
+    except EOFError:
+        print()
+        raise NoAnswer
+
+
+def _interactive(mode: str) -> bool:
+    if mode != "ask":
+        return False
+    return sys.stdin.isatty() or os.environ.get("RALPH_FORCE_INTERACTIVE") == "1"
+
+
+def _pending_task_lines(input_file: Path, all_phases: list[Phase]) -> list[tuple[int, str, str]]:
+    """(line index in the plan, phase title, task text) for every `- [ ]` of a pending phase."""
+    pending_titles = {p.title for p in active_phases(all_phases) if not is_done(p)}
+    lines, _ = _read_lines(input_file)
+    found, current = [], None
+    for i, line in enumerate(lines):
+        heading = PHASE_HEADING.match(line)
+        if heading:
+            current = heading.group(1).strip()
+            continue
+        if current in pending_titles and _PENDING_LINE.match(line):
+            text = re.sub(r"^\s*[-*]\s+\[ \]\s*", "", line).replace("**Task:**", "").strip()
+            found.append((i, current, text))
+    return found
+
+
+def hammer_scope(input_file: Path, all_phases: list[Phase]) -> bool:
+    tasks = _pending_task_lines(input_file, all_phases)
+    if not tasks:
+        warn("  no pending tasks left to cut")
+        return False
+    print()
+    for n, (_, title, text) in enumerate(tasks, 1):
+        print(f"    {n:>3}. [{title.split(':')[0]}] {text[:90]}")
+    answer = _ask("  Cut which tasks? (numbers, e.g. 2,5 — empty to go back) ").strip()
+    picked = sorted({int(x) for x in re.findall(r"\d+", answer) if 1 <= int(x) <= len(tasks)})
+    if not picked:
+        return False
+    lines, newline = _read_lines(input_file)
+    for n in picked:
+        index = tasks[n - 1][0]
+        lines[index] = _PENDING_LINE.sub(r"\1[-]", lines[index], count=1)
+    _write_lines(input_file, lines, newline)
+    success(f"  cut {len(picked)} task(s) — marked [-] in {input_file}")
+    return True
+
+
+def rebet(input_file: Path, appetite: Appetite) -> bool:
+    new_phases = _ask(f"  New phases appetite [{appetite.phases}]: ").strip()
+    new_minutes = _ask(f"  New agent-minutes appetite [{appetite.minutes}]: ").strip()
+    reason = _ask("  Reason (required — this is the bet you are re-making): ").strip()
+    if not reason:
+        warn("  a re-bet needs a reason; nothing changed")
+        return False
+    parts = []
+    if new_phases:
+        parts.append(f"phases={int(new_phases)}")
+    if new_minutes:
+        parts.append(f"agent-minutes={float(new_minutes):g}")
+    if not parts:
+        warn("  no new value given; nothing changed")
+        return False
+    reason = reason.replace('"', "'")
+    _insert_meta(
+        input_file,
+        f'<!-- appetite-override: {" ".join(parts)} reason="{reason}" date={datetime.now():%Y-%m-%d} -->',
+    )
+    success(f"  re-bet recorded in {input_file}")
+    return True
+
+
+def decide_budget(
+    input_file: Path, all_phases: list[Phase], appetite: Appetite, status: BudgetStatus, mode: str
+) -> str:
+    """Returns 'continue', 'recheck' (the plan changed) or 'stop'."""
+    print()
+    warn("━" * 51)
+    warn("  APPETITE: the work is about to blow through the budget")
+    for reason in status.reasons:
+        warn(f"  - {reason}")
+    print_budget_report(status, appetite)
+    for entry in appetite.history or []:
+        log(f"    {entry}")
+    warn("━" * 51)
+    if mode == "ignore":
+        warn("  --on-budget ignore: continuing anyway")
+        return "continue"
+    if not _interactive(mode):
+        log("  stopping (no terminal to ask, or --on-budget stop). Decide, then re-run:")
+        log(f"    hammer the scope — mark tasks '- [-]' in {input_file}")
+        log('    re-bet          — add <!-- appetite-override: phases=N agent-minutes=M reason="..." -->')
+        log("    or leave it stopped (circuit breaker)")
+        return "stop"
+    try:
+        while True:
+            choice = _ask("  [h]ammer scope · [r]e-bet · [s]top (circuit breaker)? ").strip().lower()[:1]
+            if choice == "h" and hammer_scope(input_file, all_phases):
+                return "recheck"
+            if choice == "r" and rebet(input_file, appetite):
+                return "recheck"
+            if choice == "s":
+                return "stop"
+    except NoAnswer:
+        return decide_budget(input_file, all_phases, appetite, status, "stop")
+
+
+def _load_discovered() -> list[list[str]]:
+    if not DISCOVERED_FILE.is_file():
+        return []
+    items = []
+    for line in DISCOVERED_FILE.read_text(encoding="utf-8").splitlines():
+        match = _DISCOVERED_ITEM.match(line)
+        if match:
+            items.append(list(match.groups()))
+    return items
+
+
+def _save_discovered(items: list[list[str]]) -> None:
+    header = (
+        "# Work discovered outside its phase\n\n"
+        "Statuses: [open] needs a decision · [planned] added to the plan (via /init or /plan) · "
+        "[no-go] excluded on purpose.\n"
+        "ralph stops while any item is [open]. Change the status here, or answer at the prompt.\n\n"
+    )
+    body = "".join(f"- [{s}] {text} — found in {where} on {day}\n" for s, text, where, day in items)
+    PHASES_DIR.mkdir(parents=True, exist_ok=True)
+    DISCOVERED_FILE.write_text(header + body, encoding="utf-8")
+
+
+def collect_discovered(phase: Phase, log_path: Path) -> int:
+    """Record the session's RALPH-DISCOVERED lines; returns how many were new."""
+    if not log_path.is_file():
+        return 0
+    items = _load_discovered()
+    known = {text.lower() for _, text, _, _ in items}
+    new = 0
+    for text in _DISCOVERED_MARK.findall(log_path.read_text(encoding="utf-8", errors="replace")):
+        if text.lower() not in known:
+            items.append(["open", text, phase.title, f"{datetime.now():%Y-%m-%d}"])
+            known.add(text.lower())
+            new += 1
+    if new:
+        _save_discovered(items)
+    return new
+
+
+def sync_no_gos(input_file: Path) -> None:
+    """Every [no-go] in discovered.md becomes a no-go line in the plan (so prompts carry it)."""
+    present = {n.lower() for n in read_no_gos(input_file)}
+    for status, text, _, _ in _load_discovered():
+        if status == "no-go" and text.lower() not in present:
+            _insert_meta(input_file, f"<!-- no-go: {text} -->")
+            present.add(text.lower())
+
+
+def decide_discovered(input_file: Path, mode: str) -> str:
+    """Returns 'continue' or 'stop'. Open discovered work always needs a decision."""
+    items = _load_discovered()
+    open_items = [item for item in items if item[0] == "open"]
+    if not open_items:
+        return "continue"
+    print()
+    warn("━" * 51)
+    warn(f"  DISCOVERED WORK: {len(open_items)} item(s) outside the plan need a decision")
+    for _, text, where, _ in open_items:
+        warn(f"  - {text}  ({where})")
+    warn("━" * 51)
+    if mode == "ignore":
+        warn("  --on-budget ignore: continuing anyway")
+        return "continue"
+    if not _interactive(mode):
+        log(f"  stopping. Decide each item in {DISCOVERED_FILE}: [planned] once it is in the plan")
+        log("  (add it via /init or /plan — the phase appetite will tell you if it fits), or [no-go].")
+        return "stop"
+    try:
+        for item in open_items:
+            while True:
+                choice = _ask(f"  '{item[1][:70]}': [n]o-go · [p]lanned · [l]eave open? ").strip().lower()[:1]
+                if choice in ("n", "p", "l"):
+                    break
+            item[0] = {"n": "no-go", "p": "planned", "l": "open"}[choice]
+    except NoAnswer:
+        _save_discovered(items)
+        return decide_discovered(input_file, "stop")
+    _save_discovered(items)
+    sync_no_gos(input_file)
+    if any(item[0] == "open" for item in items):
+        log("  items left open — stopping so they can be planned first")
+        return "stop"
+    return "continue"
+
+
 def run_phase(
     phase: Phase,
     index: int,
@@ -667,6 +1338,7 @@ def run_phase(
 
     before = snapshot()
     prompt_path = build_prompt(phase, input_file)
+    tasks = task_titles(phase.path.read_text(encoding="utf-8", errors="replace"))
     ok = False
     gave_up_on_limit = False
 
@@ -676,9 +1348,14 @@ def run_phase(
 
         # Gate 0 — did the engine actually finish? Usage limits are slept through
         # inside run_engine_through_limits and never reach this point as failures.
+        engine_before = ENGINE_SECONDS
         engine_ok, gave_up_on_limit = run_engine_through_limits(
-            engine, prompt_path, log_path, dry_run
+            engine, prompt_path, log_path, dry_run, tasks
         )
+        if not dry_run:
+            # Every attempt counts, fix cycles included — that is what was spent.
+            record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
+            collect_discovered(phase, log_path)
         if gave_up_on_limit:
             break
         if not engine_ok:
@@ -800,10 +1477,25 @@ def main() -> int:
         "--no-limit-wait", action="store_true",
         help="on a usage limit, stop at once instead of sleeping until the reset",
     )
+    parser.add_argument("--appetite-phases", type=int, help="phase budget for this run (overrides the plan)")
+    parser.add_argument(
+        "--appetite-minutes", type=float, help="agent-minutes budget for this run (overrides the plan)"
+    )
+    parser.add_argument(
+        "--on-budget", choices=["ask", "stop", "ignore"], default="ask",
+        help="when the appetite is exceeded or work is discovered: ask (default; stops "
+        "without a terminal), stop, or ignore. --yes never answers this question",
+    )
+    parser.add_argument(
+        "--progress", choices=["tasks", "tools", "off"], default="tasks",
+        help="live progress while a phase runs: tasks (default: each task and test run), "
+        "tools (also every edit and command), or off",
+    )
     args = parser.parse_args()
 
-    global NO_LIMIT_WAIT
+    global NO_LIMIT_WAIT, PROGRESS
     NO_LIMIT_WAIT = NO_LIMIT_WAIT or args.no_limit_wait
+    PROGRESS = args.progress
 
     if args.input:
         input_file = Path(args.input)
@@ -832,6 +1524,17 @@ def main() -> int:
     all_phases = split_phases(input_file)
     phases = all_phases
 
+    sync_no_gos(input_file)
+    appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
+    if appetite.declared:
+        print_budget_report(budget_status(input_file, all_phases, appetite), appetite)
+    elif appetite.none:
+        log("Appetite: none — no budget, as the plan chose; ralph runs without a limit.")
+    else:
+        log("No appetite declared — add <!-- appetite: phases=N agent-minutes=M --> to the plan")
+        log("to have ralph stop and ask before the work outgrows its budget, or")
+        log("<!-- appetite: none --> to record that this plan runs without one.")
+
     if args.only:
         wanted = re.compile(rf"^Phase\s+{re.escape(args.only)}\b")
         phases = [p for p in phases if wanted.match(p.title)]
@@ -840,7 +1543,7 @@ def main() -> int:
             return 1
 
     if args.step:
-        pending = [p for p in phases if not is_done(p)]
+        pending = [p for p in phases if not is_done(p) and not phase_is_cut(p)]
         if not pending:
             success("All phases already complete — nothing to step through.")
             return 0
@@ -867,10 +1570,40 @@ def main() -> int:
     completed: list[str] = []
     skipped: list[str] = []
     failed: list[str] = []
+    budget_stopped = False
+
+    def appetite_gate() -> bool:
+        """True to go on. Re-checks after every change the developer makes to the plan."""
+        nonlocal all_phases, appetite
+        if args.dry_run:
+            return True
+        if decide_discovered(input_file, args.on_budget) == "stop":
+            return False
+        while appetite.declared:
+            status = budget_status(input_file, all_phases, appetite)
+            if not status.reasons:
+                return True
+            decision = decide_budget(input_file, all_phases, appetite, status, args.on_budget)
+            if decision == "continue":
+                return True
+            if decision == "stop":
+                return False
+            # 'recheck': the plan file changed (tasks cut or a re-bet) — re-split and re-read.
+            all_phases = split_phases(input_file)
+            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
+        return True
 
     for i, phase in enumerate(phases, 1):
         if is_done(phase):
             log(f"Skipping {phase.title} (already complete)")
+            skipped.append(phase.title)
+            continue
+
+        if not appetite_gate():
+            budget_stopped = True
+            break
+        if phase_is_cut(phase):
+            log(f"Skipping {phase.title} (every task cut from scope)")
             skipped.append(phase.title)
             continue
 
@@ -885,6 +1618,10 @@ def main() -> int:
             if not args.yes:
                 if input("Continue to the next phase? (Y/n) ").strip().lower().startswith("n"):
                     break
+
+    # Discovered work reported by the last phase is decided now, not on the next run.
+    if not budget_stopped and not args.dry_run and decide_discovered(input_file, args.on_budget) == "stop":
+        budget_stopped = True
 
     total_duration = int(time.time() - start)
 
@@ -913,15 +1650,20 @@ def main() -> int:
 
     print()
     log(f"Total duration: {format_duration(total_duration)}")
+    if appetite.declared:
+        print_budget_report(budget_status(input_file, all_phases, appetite), appetite)
+    if budget_stopped:
+        print()
+        warn("Stopped at the appetite check — nothing more runs until you decide (exit code 3).")
 
     # Tell the user where they are and what comes next — without git there's no
     # `git log` to orient against. `all_phases` is the full plan, not the
     # filtered subset this invocation ran.
-    remaining = [p for p in all_phases if not is_done(p)]
+    remaining = [p for p in all_phases if not is_done(p) and not phase_is_cut(p)]
     if remaining:
         print()
         log(f"{len(remaining)} phase(s) still pending — next: {remaining[0].title}")
-        if not failed:
+        if not failed and not budget_stopped:
             cont = "python ralph.py --step" if args.step else "python ralph.py"
             print(f"    {cont}{' --no-git' if args.no_git else ''}")
     elif not failed:
@@ -929,6 +1671,8 @@ def main() -> int:
         success("All phases complete.")
 
     print()
+    if budget_stopped:
+        return BUDGET_STOP_EXIT
     return 1 if failed else 0
 
 

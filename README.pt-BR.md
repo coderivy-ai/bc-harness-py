@@ -81,6 +81,21 @@ Cada artefato gerado carrega na linha 3 um **stamp** dos insumos (`arquivo@sha25
 - **`/init:database-schema`** — deriva um schema de banco sugerido em DBML.
 - **`/init:project-phases`** — planeja a construção em fases numeradas, agent-ready, com tasks, acceptance criteria e feature tests. **É o input padrão do `ralph.sh`.** Lê `.spec/init/design/` quando existir (refs de telas/componentes).
 
+#### As 12 camadas de produção (Perfil Operacional)
+
+Um protótipo é frontend mais backend; a produção exige também hospedagem, CI/CD, segurança, rate limiting, cache, escala, observabilidade e recuperação — a "pilha invisível", onde vive a maior parte do trabalho. A cadeia init carrega as doze com ids estáveis, para que nenhuma fique ao acaso:
+
+`L01 Frontend` · `L02 APIs & backend logic` · `L03 Database & storage` · `L04 Authentication & permissions` · `L05 Hosting & deploy` · `L06 CI/CD & versioning` · `L07 Security` · `L08 Rate limiting` · `L09 Cache & CDN` · `L10 Load balancing & scale` · `L11 Observability: logs & errors` · `L12 Availability & recovery`
+
+| Comando | Acrescenta | Self-check |
+|---|---|---|
+| `/init:project-description` | um **Perfil Operacional**: tier de implantação (`prototype` / `internal` / `public`, que propõe padrões), usuários, pico, disponibilidade, retenção, compliance, e uma decisão por camada — `in` (com meta), `deferred` (com o gatilho para rever) ou `n/a` (com o motivo) | 12 linhas, decisões válidas, sem motivo em branco; rate limiting, escala e recuperação quantificados quando `in`; Segurança nunca `n/a` |
+| `/init:user-stories` | uma área **Operations & Quality** (e uma persona **Operator** quando o sistema precisa ser implantado, monitorado ou restaurado); stories marcadas `**Layers:** L08, L07` | toda camada `in` → ≥ 1 story |
+| `/init:database-schema` | onde ficam os dados de cada camada (uma tabela, ou uma nota como "contadores de rate limit no Redis") | — |
+| `/init:project-phases` | uma **fundação de operações** cedo, **prontidão para produção** no fim, e uma fase final de **verificação do sistema** que testa o sistema montado (jornadas entre as partes, teste de carga, drill de restauração, revisão das doze camadas); tasks marcadas `**Layers:**` | toda camada `in` → ≥ 1 task; o plano termina na fase de verificação |
+
+Desenho e justificativa: [`docs/plans/production-layers.md`](docs/plans/production-layers.md).
+
 ### `/plan` — pipeline de planejamento de feature
 
 ```
@@ -309,6 +324,54 @@ Validado no preflight:
 - Nenhum heading `## Phase ...` fora desse formato (heading torto some silenciosamente do run — o preflight aborta antes de gastar tokens)
 - Sub-fases em `### Phase N.M:` (não viram sessão própria)
 - Qualquer outro `## ` encerra a captura da fase anterior
+
+## `scripts/ralph.py` — progresso ao vivo
+
+Desde a 0.5.0, o `ralph.py` mostra onde a fase está enquanto ela roda, em vez de ficar em silêncio até a sessão terminar. Ele usa o mesmo protocolo de progresso do `ralph.sh`: a sessão roda com `--output-format stream-json`, e o prompt manda o agente escrever `RALPH-TASK <n> START` antes do item *n* e `RALPH-TASK <n> DONE` quando o código e os testes dele estiverem prontos. O ralph imprime uma linha para cada um, com o título do item tirado do plano:
+
+```
+[12:41:44]   session started — the agent reads the conventions and sources first
+[12:45:21]   ▶ Starting task 1/7: Vendor the normalizer, tokenizer and stopwords  (+3m 37s)
+[12:46:29]     tests: 6 passed in 1.37s
+[12:46:31]   ✔ Finished task 1/7: Vendor the normalizer, tokenizer and stopwords  (took 1m 10s, 6 edits)
+```
+
+- Um START sem DONE antes do próximo é fechado como `no DONE marker`; itens que o agente nunca anunciou são informados como tal, nunca fundidos em silêncio.
+- Numa nova tentativa, o agente escreve `RALPH-FIX: <o quê>` antes de cada correção.
+- As execuções de teste (subagente test-runner, ou `pytest` no shell) imprimem o resumo de aprovação/falha.
+- `--progress tasks` (padrão) · `tools` (também cada edição e comando) · `off`.
+- `.phases/logs/<fase>.log` guarda as linhas de progresso e a resposta final do agente — o que a coleta de trabalho descoberto, a detecção de limite de uso e o prompt de nova tentativa leem. O stream bruto de eventos vai para `<fase>.jsonl` ao lado.
+
+## Apetite — um orçamento opcional (`scripts/ralph.py`)
+
+Emprestado do [Shape Up](https://basecamp.com/shapeup), da Basecamp: fixe o tempo, deixe o escopo variar. Um plano pode declarar quanto vale, e quando o trabalho passa disso, **quem decide o que cede é o desenvolvedor — nunca o loop**. O orçamento é **opcional**: sem a linha, ou com `<!-- appetite: none -->`, tudo roda exatamente como antes.
+
+Uma linha, fora de todas as fases (`/plan` e `/init:project-phases` perguntam e escrevem — `none` é resposta válida):
+
+```markdown
+<!-- appetite: phases=10 agent-minutes=120 -->
+```
+
+O `ralph.py` verifica três sinais antes de cada fase:
+
+| Sinal | Dispara quando |
+|---|---|
+| crescimento do plano | o plano tem mais fases **ativas** que `phases=` (fase com todas as tasks cortadas não conta) |
+| consumo de tempo | os minutos de agente gastos, ou projetados (gasto + média por fase concluída × fases restantes), passam de `agent-minutes=` — só conta o tempo do engine, ciclos de correção incluídos, esperas por limite de uso excluídas (registro: `.phases/appetite.json`) |
+| trabalho descoberto | uma sessão escreveu `RALPH-DISCOVERED: <o quê>` na resposta final — trabalho necessário fora da fase (lista: `.phases/discovered.md`) |
+
+Então pergunta:
+
+| Escolha | Efeito |
+|---|---|
+| martelar o escopo | escolher tasks para cortar; viram `- [-]` no plano (nem pendentes nem feitas; os agentes são instruídos a pulá-las) |
+| reapostar | novos valores + um motivo obrigatório, anexados como `<!-- appetite-override: phases=12 reason="..." date=... -->` |
+| no-go *(trabalho descoberto)* | registrado como `<!-- no-go: ... -->` e enviado em todo prompt seguinte, para não ser redescoberto |
+| parar | disjuntor: as fases restantes ficam pendentes |
+
+Sem terminal para perguntar (runs em background, pipes), ou com `--on-budget stop`, o ralph para com **código de saída 3** e mostra o que editar; `--yes` nunca responde essa pergunta. `--on-budget ignore` reporta e continua. `--appetite-phases N` / `--appetite-minutes M` sobrepõem o plano para um run.
+
+No planejamento vale a mesma regra: `/plan` e `/init:project-phases` nunca acrescentam uma fase além de `phases=` — pedem para martelar o escopo, registrar um no-go, dividir a feature ou reapostar.
 
 ## Agentes
 
