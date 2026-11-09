@@ -12,6 +12,14 @@ the test runs, while the phase is running. `--progress` picks how much: `tasks`
 (.phases/logs/<phase>.log) keeps the readable progress lines and the agent's
 final reply; the raw event stream goes to <phase>.jsonl beside it.
 
+Choose a solution (since 0.6.0). Each open item of .phases/discovered.md is
+decided with [n]o-go, [p]lanned, [l]eave open, or [c]hoose. [c]hoose asks a
+read-only Claude session for 2-4 solutions (`plan` or `no-go`); the developer
+picks one or types their own. A no-go is recorded as before. A plan solution is
+written into the plan by a second session that edits only the plan and the spec
+files, never a finished phase. The item becomes [planned] only when the plan
+really changed, and the phases are re-split so the next prompt carries the task.
+
 Reads a phase plan (docs/project-phases.md), splits it into individual phases,
 and feeds each one to Claude Code for implementation, retrying on failure and
 committing after each success.
@@ -1262,7 +1270,8 @@ def collect_discovered(phase: Phase, log_path: Path) -> int:
     if not log_path.is_file():
         return 0
     items = _load_discovered()
-    known = {text.lower() for _, text, _, _ in items}
+    # A [c]hoose decision appends " → planned: ..." / " → no-go: ..."; compare the original text.
+    known = {text.split(" → ")[0].lower() for _, text, _, _ in items}
     new = 0
     for text in _DISCOVERED_MARK.findall(log_path.read_text(encoding="utf-8", errors="replace")):
         if text.lower() not in known:
@@ -1283,8 +1292,153 @@ def sync_no_gos(input_file: Path) -> None:
             present.add(text.lower())
 
 
+PROPOSE_TEMPLATE = """You are helping a developer decide what to do with work that an implementation
+session discovered outside its phase. Do NOT edit any file — read only.
+
+## The discovered item
+{item}
+(found in {where})
+
+## Context
+- {input_file} — the phase plan. Phases already finished (never add work to them):
+{done}
+- Pending phases (new work may go into one of these):
+{pending}
+- The specification chain next to the plan (project-description, user-stories,
+  database-schema) and CLAUDE.md / AGENTS.md. Read the code where it helps.
+
+## Your task
+Propose 2 to 4 distinct, concrete solutions. Each one is either:
+- `plan`  — a change to the plan: which pending phase gets which new task (or which
+  existing pending task changes), and any ruling the spec needs; or
+- `no-go` — excluding the item on purpose, with the reason it is safe to.
+
+Output each solution as ONE standalone line, exactly in this form, best first:
+RALPH-OPTION: <plan|no-go> | <one-line summary> | <details: phase, task, ruling, trade-off>
+Write nothing else after the options.
+"""
+
+APPLY_TEMPLATE = """Update the phase plan so that it covers the decision below. Edit ONLY
+{input_file} and, if the decision is a ruling the spec needs, the specification
+files next to it (project-description, user-stories, database-schema). Never edit
+application code, tests, or files under .phases/.
+
+## Discovered item
+{item}
+(found in {where})
+
+## Decision chosen by the developer
+{decision}
+
+## Rules
+- Never add or change tasks in these finished phases:
+{done}
+- Put the work in the pending phase the decision names (or, if it names none, the
+  earliest pending phase where it fits). Pending phases:
+{pending}
+- Write it as a `- [ ] **Task:**` item in the same style as its neighbours, with its
+  acceptance criteria, named tests and a **Traces:** line.
+- Keep every `## Phase N: Title` heading exactly as it is.
+- When done, reply with one line: RALPH-APPLIED: <phase> — <task title>
+"""
+
+_OPTION_LINE = re.compile(r"^\s*\**RALPH-OPTION\**\s*:\s*(plan|no-go)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
+
+
+def _phase_split_by_status() -> tuple[list[str], list[str]]:
+    """(finished titles, pending titles), from the manifest and the progress file."""
+    done_files = set(PROGRESS_FILE.read_text(encoding="utf-8").splitlines()) if PROGRESS_FILE.is_file() else set()
+    done, pending = [], []
+    if MANIFEST.is_file():
+        for row in MANIFEST.read_text(encoding="utf-8").splitlines():
+            filename, _, title = row.partition("|")
+            (done if filename in done_files else pending).append(title)
+    return done, pending
+
+
+def _run_claude_text(prompt: str, read_only: bool, timeout: int = 1800) -> str | None:
+    """One short, non-streaming Claude session; returns its reply, or None on failure."""
+    env = os.environ.copy()
+    env.pop("CLAUDECODE", None)
+    cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "text"]
+    if read_only:
+        cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
+    else:
+        cmd.insert(1, "--dangerously-skip-permissions")
+    try:
+        proc = subprocess.run(
+            cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", env=env, timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        warn(f"  the Claude session failed: {exc}")
+        return None
+    if proc.returncode != 0:
+        warn(f"  the Claude session exited with {proc.returncode}: {(proc.stdout + proc.stderr)[-300:]}")
+        return None
+    return proc.stdout
+
+
+def choose_solution(item: list[str], input_file: Path) -> bool:
+    """[c]hoose: Claude proposes solutions; the developer picks one, which is applied.
+
+    Returns True when the plan file changed. The item's status is updated in place:
+    `planned` only once the plan really changed, `no-go` for a no-go option.
+    """
+    _, text, where, _ = item
+    done, pending = _phase_split_by_status()
+    fmt = {
+        "item": text, "where": where, "input_file": input_file.as_posix(),
+        "done": "\n".join(f"  - {t}" for t in done) or "  (none)",
+        "pending": "\n".join(f"  - {t}" for t in pending) or "  (none)",
+    }
+    log("  asking Claude for possible solutions (read-only, this can take a minute)...")
+    reply = _run_claude_text(PROPOSE_TEMPLATE.format(**fmt), read_only=True)
+    options = [(k.lower(), s, d) for k, s, d in _OPTION_LINE.findall(reply or "")]
+    if not options:
+        warn("  no solutions came back — decide this item another way")
+        return False
+    print()
+    print(f"    {text}")
+    for n, (kind, summary, details) in enumerate(options, 1):
+        print(f"    {C.YELLOW}{n}. [{kind}] {summary}{C.OFF}")
+        print(f"       {details}")
+    print("    o. type your own solution")
+    while True:
+        answer = _ask(f"  Pick 1-{len(options)}, [o]wn, or empty to go back: ").strip().lower()
+        if not answer:
+            return False
+        if answer.startswith("o"):
+            own = _ask("  Your solution: ").strip()
+            if not own:
+                return False
+            kind, summary, details = "plan", own, own
+            break
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            kind, summary, details = options[int(answer) - 1]
+            break
+    if kind == "no-go":
+        item[0] = "no-go"
+        item[1] = f"{text} → no-go: {summary}"
+        success("  recorded as a no-go")
+        return False
+    if _ask(f"  Write this into {input_file} now? (Y/n) ").strip().lower().startswith("n"):
+        return False
+    before = input_file.read_bytes()
+    log("  updating the plan (Claude edits only the plan and spec files)...")
+    reply = _run_claude_text(APPLY_TEMPLATE.format(decision=f"{summary}\n{details}", **fmt), read_only=False)
+    if input_file.read_bytes() == before:
+        warn("  the plan did not change — the item stays open")
+        return False
+    applied = re.search(r"RALPH-APPLIED\s*:\s*(.+)", reply or "")
+    item[0] = "planned"
+    item[1] = f"{text} → planned: {applied.group(1).strip() if applied else summary}"
+    success(f"  planned — {applied.group(1).strip() if applied else 'plan updated'}; review the diff of {input_file}")
+    return True
+
+
 def decide_discovered(input_file: Path, mode: str) -> str:
-    """Returns 'continue' or 'stop'. Open discovered work always needs a decision."""
+    """Returns 'continue', 'recheck' (the plan changed) or 'stop'. Open items always need a decision."""
     items = _load_discovered()
     open_items = [item for item in items if item[0] == "open"]
     if not open_items:
@@ -1301,14 +1455,23 @@ def decide_discovered(input_file: Path, mode: str) -> str:
     if not _interactive(mode):
         log(f"  stopping. Decide each item in {DISCOVERED_FILE}: [planned] once it is in the plan")
         log("  (add it via /init or /plan — the phase appetite will tell you if it fits), or [no-go].")
+        log("  Or re-run in a terminal and answer [c]hoose to get proposed solutions applied for you.")
         return "stop"
+    plan_changed = False
     try:
         for item in open_items:
             while True:
-                choice = _ask(f"  '{item[1][:70]}': [n]o-go · [p]lanned · [l]eave open? ").strip().lower()[:1]
+                choice = _ask(
+                    f"  '{item[1][:70]}': [n]o-go · [p]lanned · [l]eave open · [c]hoose a solution? "
+                ).strip().lower()[:1]
                 if choice in ("n", "p", "l"):
+                    item[0] = {"n": "no-go", "p": "planned", "l": "open"}[choice]
                     break
-            item[0] = {"n": "no-go", "p": "planned", "l": "open"}[choice]
+                if choice == "c":
+                    plan_changed = choose_solution(item, input_file) or plan_changed
+                    _save_discovered(items)   # keep a decision even if a later item is interrupted
+                    if item[0] != "open":
+                        break
     except NoAnswer:
         _save_discovered(items)
         return decide_discovered(input_file, "stop")
@@ -1317,7 +1480,7 @@ def decide_discovered(input_file: Path, mode: str) -> str:
     if any(item[0] == "open" for item in items):
         log("  items left open — stopping so they can be planned first")
         return "stop"
-    return "continue"
+    return "recheck" if plan_changed else "continue"
 
 
 def run_phase(
@@ -1577,8 +1740,14 @@ def main() -> int:
         nonlocal all_phases, appetite
         if args.dry_run:
             return True
-        if decide_discovered(input_file, args.on_budget) == "stop":
+        discovered = decide_discovered(input_file, args.on_budget)
+        if discovered == "stop":
             return False
+        if discovered == "recheck":
+            # A chosen solution added a task to the plan: re-split so the phase files
+            # (same names) carry it into the next prompt.
+            all_phases = split_phases(input_file)
+            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
         while appetite.declared:
             status = budget_status(input_file, all_phases, appetite)
             if not status.reasons:
@@ -1620,8 +1789,12 @@ def main() -> int:
                     break
 
     # Discovered work reported by the last phase is decided now, not on the next run.
-    if not budget_stopped and not args.dry_run and decide_discovered(input_file, args.on_budget) == "stop":
-        budget_stopped = True
+    if not budget_stopped and not args.dry_run:
+        discovered = decide_discovered(input_file, args.on_budget)
+        if discovered == "stop":
+            budget_stopped = True
+        elif discovered == "recheck":
+            all_phases = split_phases(input_file)
 
     total_duration = int(time.time() - start)
 

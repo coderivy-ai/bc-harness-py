@@ -391,6 +391,8 @@ Then it asks:
 | hammer the scope | pick tasks to cut; they become `- [-]` in the plan (neither pending nor done; agents are told to skip them) |
 | re-bet | new values + a mandatory reason, appended as `<!-- appetite-override: phases=12 reason="..." date=... -->` |
 | no-go *(discovered work)* | recorded as `<!-- no-go: ... -->` and sent with every later prompt, so it isn't rediscovered |
+| planned *(discovered work)* | you already added it to the plan (via `/init` or `/plan`) |
+| choose *(discovered work, since 0.6.0)* | a read-only Claude session proposes 2–4 solutions (`plan` or `no-go`); pick one or type your own. A `plan` solution is written into a pending phase by a second session that edits only the plan and spec files; the item becomes `[planned]` only if the plan really changed, and the phases are re-split so the next prompt carries the new task |
 | stop | circuit breaker: the remaining phases stay pending |
 
 Without a terminal to ask (background runs, pipes), or with `--on-budget stop`, ralph stops with **exit code 3** and prints what to edit; `--yes` never answers this question. `--on-budget ignore` reports and continues. `--appetite-phases N` / `--appetite-minutes M` override the plan for one run.

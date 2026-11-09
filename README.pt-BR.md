@@ -367,6 +367,8 @@ Então pergunta:
 | martelar o escopo | escolher tasks para cortar; viram `- [-]` no plano (nem pendentes nem feitas; os agentes são instruídos a pulá-las) |
 | reapostar | novos valores + um motivo obrigatório, anexados como `<!-- appetite-override: phases=12 reason="..." date=... -->` |
 | no-go *(trabalho descoberto)* | registrado como `<!-- no-go: ... -->` e enviado em todo prompt seguinte, para não ser redescoberto |
+| planejado *(trabalho descoberto)* | você já o incluiu no plano (via `/init` ou `/plan`) |
+| escolher *(trabalho descoberto, desde a 0.6.0)* | uma sessão read-only do Claude propõe de 2 a 4 soluções (`plan` ou `no-go`); escolha uma ou escreva a sua. Uma solução `plan` é escrita numa fase pendente por uma segunda sessão que edita só o plano e os arquivos de spec; o item vira `[planned]` só se o plano realmente mudou, e as fases são re-divididas para o próximo prompt levar a nova task |
 | parar | disjuntor: as fases restantes ficam pendentes |
 
 Sem terminal para perguntar (runs em background, pipes), ou com `--on-budget stop`, o ralph para com **código de saída 3** e mostra o que editar; `--yes` nunca responde essa pergunta. `--on-budget ignore` reporta e continua. `--appetite-phases N` / `--appetite-minutes M` sobrepõem o plano para um run.
