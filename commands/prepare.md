@@ -47,7 +47,7 @@ Resolve to an absolute path; it must be a directory. Git is **not** required (ra
 
 ### 3 — Audit (delegate to `prepare-inspector`)
 
-Spawn the `prepare-inspector` agent (plugin-namespaced, e.g. `bc-harness:prepare-inspector`) with `target` and `plan`. It returns the readiness digest: `facts` + `findings` (id, severity, evidence, fix kind, detail). Hold it; do not re-audit the repo yourself.
+Spawn the `prepare-inspector` agent (plugin-namespaced, e.g. `bc-harness-py:prepare-inspector`) with `target` and `plan`. It returns the readiness digest: `facts` + `findings` (id, severity, evidence, fix kind, detail). Hold it; do not re-audit the repo yourself.
 
 ### 4 — Report and checkpoint
 
