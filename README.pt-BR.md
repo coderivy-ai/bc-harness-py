@@ -127,7 +127,7 @@ Características:
 ### `/ai-context` — árvore de contexto canônica
 
 ```
-/ai-context [path] [+id] [-id] [--adopt]
+/ai-context [path] [+id] [-id] [--adopt | --overwrite]
 ```
 
 Gera ou atualiza 10 artefatos a partir do **código implementado** (nunca lê `.spec/`):
@@ -150,7 +150,9 @@ Regras centrais:
 - **Idempotente** — upsert seguro; re-rodar atualiza só o que sofreu drift.
 - **Documenta a realidade (AS IS)** — código, manifests, CI e configs são as únicas fontes; nunca inventa, nunca prescreve.
 - **Contrato de ownership** — todo arquivo gerado carrega banner na linha 3. Arquivo sem banner (escrito à mão) nunca é sobrescrito; `--adopt` incorpora as regras concretas dele à árvore gerada e assume a posse.
-- **Preserva blocos de terceiros** — regiões `<tag>...</tag>` escritas por outras ferramentas são re-anexadas verbatim na regeneração.
+- **Edições à mão nunca se perdem em silêncio** (desde 0.6.2) — o banner carimba um hash do texto gerado (`sha256:<12 hex>`). Um arquivo gerado editado à mão deixa de bater com ele e é pulado (`skipped (edited)`) com o diff das edições; rode de novo com `--adopt` para incorporá-las (fatos que o código confirma entram no texto gerado; o resto fica verbatim num bloco `<manual>`; contradições são reportadas) ou com `--overwrite` para descartá-las. Arquivos gerados por ≤ 0.6.1 não têm carimbo: a primeira execução os pula como `skipped (unstamped)` até você escolher `--adopt` ou `--overwrite` uma vez.
+- **Blocos `<manual>`** — envolva suas notas em `<manual>` … `</manual>` (cada tag sozinha na linha) em qualquer ponto de um arquivo gerado: ficam verbatim, sob o mesmo heading em que foram escritas, em todos os modos, e nunca são usadas como evidência.
+- **Preserva blocos de terceiros** — regiões `<tag>...</tag>` escritas por outras ferramentas são re-anexadas verbatim ao fim do arquivo na regeneração (todos os 10 arquivos).
 - Filtros `+id` / `-id` geram só um subconjunto (ex.: `/ai-context +AGENTS +architecture`).
 
 ### `/prepare` — harness por projeto (estágio 2)
@@ -410,6 +412,8 @@ scripts/
   ralph.sh                     orquestrador de execução por fases
   ralph-watch.sh               painel ao vivo do run (lê .phases/state/)
   test-ralph.sh                suite red/green do ralph com engine mock
+  venv-guard.sh                hook PreToolUse: bloqueia o Python global quando há .venv
+  test-venv-guard.sh           suite red/green do venv-guard.sh
   check-init-drift.sh          guarda contra drift textual das regras
                                duplicadas nos comandos init
   check-shell.sh               bash -n + shellcheck em scripts/*.sh
@@ -423,6 +427,7 @@ scripts/test-ralph.sh        # suite do ralph.sh — binários fake `claude`/`co
                              # no PATH, zero rede, zero token; exit 0 = verde
 scripts/test-ralph.sh <caso> # roda um caso específico
 scripts/check-shell.sh       # bash -n em todos os scripts + shellcheck se disponível
+scripts/test-venv-guard.sh   # suite do venv-guard.sh — .venv falso, zero rede; exit 0 = verde
 scripts/check-init-drift.sh  # âncoras verbatim das regras compartilhadas dos init:*
 ```
 

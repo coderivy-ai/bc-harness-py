@@ -9,7 +9,6 @@ Thumbs.db
 # ralph.sh runtime artifacts
 .phases/
 
-docs
 # Mira
 decks/
 mira-templates/
