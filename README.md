@@ -389,6 +389,18 @@ Fixed in 0.6.5:
 - **Files the test run writes** (`.coverage`, a sqlite file) no longer count as work the agent did: a session that changed nothing and still has `- [ ]` tasks is refused even when the suite leaves files behind.
 - **No empty commits** — an already-implemented phase is marked done without a `feat:` commit.
 
+Gate 3 in `ralph.py` (since 0.7.0) — an independent verifier session reads the code and gives each `- [ ]`/`- [x]` task a `TASK <n>: DONE|INCOMPLETE` verdict; any INCOMPLETE or missing verdict starts a fix cycle carrying the verifier's reasons.
+
+| Option | Effect |
+|---|---|
+| `--verify auto` (default) | skips the verifier only for a first attempt that wrote code and passed a real suite; runs it when the session wrote nothing, on every fix cycle, and when there is no test command |
+| `--verify always` / `off`, `--no-verify` | every attempt / never (`RALPH_VERIFY`) |
+| `--verify-model` | verifier model, default `sonnet` (`RALPH_VERIFY_MODEL`) |
+| `--verify-access shell` (default) | Read, Glob, Grep plus a pre-approved Bash/PowerShell for quick checks such as one test — no permission prompts; told, not forced, to change nothing (`RALPH_VERIFY_ACCESS`) |
+| `--verify-access read-only` | the session has only Read, Glob and Grep — it cannot change anything |
+
+The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
+
 ## Appetite — an optional budget (`scripts/ralph.py`)
 
 Borrowed from Basecamp's [Shape Up](https://basecamp.com/shapeup): fix the time, let the scope vary. A plan may declare how much it is worth, and when the work outgrows that, **the developer — never the loop — decides what gives**. The budget is **optional**: with no line, or with `<!-- appetite: none -->`, everything runs exactly as before.

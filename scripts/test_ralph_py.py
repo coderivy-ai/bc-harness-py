@@ -31,20 +31,32 @@ from pathlib import Path
 
 RALPH = Path(os.environ.get("RALPH_PY") or Path(__file__).resolve().parent / "ralph.py")
 
-# The fake engine. Reads the prompt on stdin, saves it as prompt-<n>.txt, then
-# plays call <n> of the script in $MOCK_CALLS (the last entry repeats):
+# The fake engine. Reads the prompt on stdin. An implementation session (any
+# prompt without the RALPH-VERIFY marker) is saved as prompt-<n>.txt and plays
+# call <n> of $MOCK_CALLS; a gate-3 verifier session is saved as verify-<n>.txt
+# and plays call <n> of $MOCK_VERIFY — or, when no verifier script is given,
+# answers DONE for every task the prompt lists. The last entry repeats. Each
+# session's argv goes to <role>-args-<n>.json. A call:
 #   {"write": {"path": "content"}, "say": ["text", ...],
-#    "result": {...} | null (no result event at all), "exit": 0}
+#    "result": {...} | null (no result event at all), "exit": 0, "sleep": s}
 MOCK = r'''
-import json, os, sys
+import json, os, re, sys
 from pathlib import Path
 state = Path(os.environ["MOCK_STATE"])
-calls = json.loads(Path(os.environ["MOCK_CALLS"]).read_text(encoding="utf-8"))
-counter = state / "count"
+prompt = sys.stdin.buffer.read().replace(b"\r\n", b"\n")
+verify = b"RALPH-VERIFY" in prompt
+counter = state / ("verify-count" if verify else "count")
 n = int(counter.read_text()) + 1 if counter.exists() else 1
 counter.write_text(str(n))
-prompt = sys.stdin.buffer.read()
-(state / f"prompt-{n}.txt").write_bytes(prompt.replace(b"\r\n", b"\n"))
+(state / (f"verify-{n}.txt" if verify else f"prompt-{n}.txt")).write_bytes(prompt)
+(state / f"{'verify' if verify else 'impl'}-args-{n}.json").write_text(json.dumps(sys.argv[1:]))
+script = os.environ.get("MOCK_VERIFY") if verify else os.environ["MOCK_CALLS"]
+if script:
+    calls = json.loads(Path(script).read_text(encoding="utf-8"))
+else:   # default verifier: every listed task is DONE
+    listed = re.findall(r"^TASK (\d+) — ", prompt.decode("utf-8"), re.M)
+    calls = [{"result": {"subtype": "success", "is_error": False,
+                         "result": "\n".join(f"TASK {t}: DONE" for t in listed)}}]
 call = calls[min(n, len(calls)) - 1]
 if call.get("sleep"):
     import time
@@ -116,9 +128,15 @@ class RalphCase(unittest.TestCase):
     def run_ralph(
         self, plan_rel: str, calls: list[dict], *extra: str,
         test_cmd: str | None = "default", git: bool = False, env_extra: dict | None = None,
+        verify: list[dict] | None = None,
     ) -> subprocess.CompletedProcess:
         calls_file = self.state / "calls.json"
         calls_file.write_text(json.dumps(calls), encoding="utf-8")
+        env_extra = dict(env_extra or {})
+        if verify is not None:
+            verify_file = self.state / "verify.json"
+            verify_file.write_text(json.dumps(verify), encoding="utf-8")
+            env_extra["MOCK_VERIFY"] = str(verify_file)
         env = dict(os.environ)
         env.update(
             PATH=str(self.bin) + os.pathsep + env.get("PATH", ""),
@@ -479,6 +497,177 @@ class Commits(RalphCase):
         proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], git=True)
         self.assertEqual(proc.returncode, 0, self.show(proc))
         self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2", self.show(proc))
+
+
+def verdict(*lines: str) -> dict:
+    """A verifier call whose final reply is these lines."""
+    return {"result": {"subtype": "success", "is_error": False, "result": "\n".join(lines)}}
+
+
+TWO_TASKS = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n- [ ] Create `b.txt`\n")
+
+
+class Verifier(RalphCase):
+    """Gate 3: an independent session checks each task against the code."""
+
+    def verify_runs(self) -> int:
+        c = self.state / "verify-count"
+        return int(c.read_text()) if c.exists() else 0
+
+    def verify_prompt(self, n: int = 1) -> str:
+        return (self.state / f"verify-{n}.txt").read_text(encoding="utf-8")
+
+    def verify_args(self, n: int = 1) -> list[str]:
+        return json.loads((self.state / f"verify-args-{n}.json").read_text())
+
+    def clean(self, *extra: str, verify: list[dict] | None = None) -> subprocess.CompletedProcess:
+        """A first attempt that writes the code and passes gate 2."""
+        self.write("PLAN.md", TWO_TASKS)
+        self.need("a.txt", "b.txt")
+        return self.run_ralph("PLAN.md", [{"write": {"a.txt": "a", "b.txt": "b"}}], *extra, verify=verify)
+
+    # --- when it runs (auto is the default) --------------------------------
+    def test_auto_trusts_a_clean_first_attempt(self) -> None:
+        proc = self.clean()
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.verify_runs(), 0, self.show(proc))
+        self.assertRegex(proc.stdout, r"(?i)gate 3 skipped", self.show(proc))
+
+    def test_auto_verifies_when_the_session_wrote_nothing(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [x] Create `a.txt`\n"))
+        proc = self.run_ralph("PLAN.md", [{}])
+        self.assertEqual(self.verify_runs(), 1, self.show(proc))
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+
+    def test_auto_verifies_a_fix_cycle(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"b.txt": "x"}}, {"write": {"a.txt": "a"}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.verify_runs(), 1, self.show(proc))
+
+    def test_auto_verifies_when_there_is_no_test_command(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], test_cmd=None)
+        self.assertEqual(self.verify_runs(), 1, self.show(proc))
+
+    def test_always_verifies_a_clean_first_attempt(self) -> None:
+        proc = self.clean("--verify", "always")
+        self.assertEqual(self.verify_runs(), 1, self.show(proc))
+        self.assertRegex(proc.stdout, r"(?i)gate 3 PASSED", self.show(proc))
+
+    def test_off_and_no_verify_never_verify(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [x] Create `a.txt`\n"))
+        self.run_ralph("PLAN.md", [{}], "--no-verify")
+        self.run_ralph("PLAN.md", [{}], env_extra={"RALPH_VERIFY": "off"})
+        self.assertEqual(self.verify_runs(), 0)
+
+    # --- verdicts ----------------------------------------------------------
+    def test_incomplete_task_starts_a_fix_cycle_that_carries_the_reason(self) -> None:
+        proc = self.clean("--verify", "always", verify=[
+            verdict("TASK 1: DONE", "TASK 2: INCOMPLETE — b.txt has no header line"),
+            verdict("TASK 1: DONE", "TASK 2: DONE"),
+        ])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("gate 3 FAILED", proc.stdout, self.show(proc))
+        self.assertEqual(self.calls_made(), 2, self.show(proc))
+        self.assertIn("b.txt has no header line", self.prompt(2))
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+
+    def test_partial_coverage_fails(self) -> None:
+        proc = self.clean("--verify", "always", verify=[verdict("TASK 1: DONE")])
+        self.assertIn("gate 3 FAILED", proc.stdout, self.show(proc))
+        self.assertRegex(proc.stdout, r"1 of 2", self.show(proc))
+        self.assertEqual(self.progress(), [])
+        self.assertEqual(proc.returncode, 1)
+
+    def test_verdicts_tolerate_markdown_and_order(self) -> None:
+        proc = self.clean("--verify", "always", verify=[
+            verdict("Checked the code.", "**TASK 2: DONE**", "- `TASK 1: DONE`"),
+        ])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 1, self.show(proc))
+
+    def test_silent_verifier_is_retried_before_blaming_the_code(self) -> None:
+        proc = self.clean("--verify", "always", verify=[
+            verdict("I will now wait for the tests."), verdict("TASK 1: DONE", "TASK 2: DONE"),
+        ])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.verify_runs(), 2, self.show(proc))
+        self.assertEqual(self.calls_made(), 1, self.show(proc))   # no implementation fix cycle
+
+    def test_verifier_silent_twice_fails_the_gate(self) -> None:
+        proc = self.clean("--verify", "always", verify=[verdict("nothing to say")])
+        self.assertIn("gate 3 FAILED", proc.stdout, self.show(proc))
+        self.assertGreater(self.calls_made(), 1, self.show(proc))
+        self.assertEqual(self.progress(), [])
+
+    def test_crashed_verifier_is_retried(self) -> None:
+        proc = self.clean("--verify", "always", verify=[
+            {"result": None}, verdict("TASK 1: DONE", "TASK 2: DONE"),
+        ])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 1, self.show(proc))
+
+    def test_no_tasks_skips_the_gate(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Notes\n\nJust prose, no tasks.\n"))
+        proc = self.run_ralph("PLAN.md", [{"write": {"n.txt": "n"}}], "--verify", "always")
+        self.assertEqual(self.verify_runs(), 0, self.show(proc))
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+
+    # --- the prompt --------------------------------------------------------
+    def test_prompt_numbers_pending_and_done_tasks_but_not_cut_ones(self) -> None:
+        self.write("PLAN.md", plan(
+            "## Phase 1: Setup\n\n- [x] Create `a.txt`\n- [-] Create `cut.txt`\n- [ ] Create `b.txt`\n"
+        ))
+        self.need("a.txt", "b.txt")
+        self.run_ralph("PLAN.md", [{"write": {"a.txt": "a", "b.txt": "b"}}], "--verify", "always")
+        p = self.verify_prompt()
+        self.assertIn("TASK 1 — Create a.txt", p)
+        self.assertIn("TASK 2 — Create b.txt", p)
+        self.assertNotIn("TASK 3", p)
+        self.assertNotIn("— Create cut.txt", p)
+
+    def test_prompt_carries_the_gate_2_result(self) -> None:
+        self.clean("--verify", "always")
+        self.assertRegex(self.verify_prompt(), r"(?is)gate 2.*green")
+        self.assertIn("1 passed", self.verify_prompt())
+
+    # --- access ------------------------------------------------------------
+    def test_read_only_is_an_option(self) -> None:
+        self.clean("--verify", "always", "--verify-access", "read-only")
+        args = self.verify_args()
+        self.assertNotIn("--dangerously-skip-permissions", args)
+        self.assertEqual(args[args.index("--tools") + 1], "Read,Glob,Grep")
+        self.assertIn("--strict-mcp-config", args)
+        self.assertEqual(args[args.index("--model") + 1], "sonnet")
+
+    def test_shell_access_by_default(self) -> None:
+        self.clean("--verify", "always")
+        args = self.verify_args()
+        self.assertIn("--strict-mcp-config", args)
+        self.assertEqual(args[args.index("--model") + 1], "sonnet")
+        self.assertNotIn("--dangerously-skip-permissions", args)
+        tools = args[args.index("--tools") + 1].split(",")
+        want = {"Read", "Glob", "Grep", "Bash"} | ({"PowerShell"} if os.name == "nt" else set())
+        self.assertTrue(want <= set(tools), args)
+        self.assertIn("--allowedTools", args)
+
+    def test_access_and_model_from_the_environment(self) -> None:
+        self.write("PLAN.md", TWO_TASKS)
+        self.need("a.txt", "b.txt")
+        self.run_ralph("PLAN.md", [{"write": {"a.txt": "a", "b.txt": "b"}}], env_extra={
+            "RALPH_VERIFY": "always", "RALPH_VERIFY_ACCESS": "read-only", "RALPH_VERIFY_MODEL": "opus",
+        })
+        args = self.verify_args()
+        self.assertEqual(args[args.index("--tools") + 1], "Read,Glob,Grep")
+        self.assertEqual(args[args.index("--model") + 1], "opus")
+
+    def test_implementation_sessions_keep_full_access(self) -> None:
+        self.clean("--verify", "always")
+        args = json.loads((self.state / "impl-args-1.json").read_text())
+        self.assertIn("--dangerously-skip-permissions", args)
+        self.assertNotIn("--tools", args)
 
 
 if __name__ == "__main__":

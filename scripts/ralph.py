@@ -73,8 +73,18 @@ Gates implemented here:
     2. the project's test suite, run BY THIS SCRIPT rather than inside the
        agent's session — the gate that catches an agent reporting green after
        running a different command than the project actually uses
-    3. (bc-harness only) an independent read-only verifier session. Here, that
-       job is yours: run with --step and read each phase before continuing.
+    3. (since 0.7.0) an independent verifier session that reads the code and
+       rules on every `- [ ]`/`- [x]` task: TASK <n>: DONE|INCOMPLETE. Any
+       INCOMPLETE, or a task without a verdict, starts a fix cycle that carries
+       the verifier's reasons. --verify auto (default) skips it only for a first
+       attempt that wrote code and passed a real suite; always / off (also
+       --no-verify, RALPH_VERIFY). Model: --verify-model (default sonnet).
+       Access: --verify-access shell (default — Read, Glob, Grep plus a
+       pre-approved shell for quick checks such as one test; told, not forced,
+       to change nothing) or read-only (only Read, Glob, Grep exist in the
+       session, so it cannot change anything). A verifier that
+       crashes or gives no verdicts is retried once before the gate fails. Its
+       time counts against the appetite. Logs: .phases/logs/<phase>.verify-<n>.log.
 
 Usage:
     python ralph.py                                  # auto-resolves the phase plan
@@ -87,6 +97,8 @@ Usage:
     python ralph.py --yes                            # no confirmation prompt
     python ralph.py --progress tools                 # also show every edit and command
     python ralph.py --engine-timeout 60              # kill a session after 60 minutes
+    python ralph.py --verify always                  # gate 3 on every attempt
+    python ralph.py --verify-access read-only        # verifier can only read files
 
 After every phase it prints the files that were added, modified and removed, so
 you can see what the phase produced without needing git.
@@ -131,6 +143,11 @@ ENGINE_ERROR = ""      # why the last engine run failed gate 0 ("" = it did not)
 # A session that runs longer than this is killed and fails gate 0. Seconds;
 # --engine-timeout sets it in minutes.
 ENGINE_TIMEOUT = float(os.environ.get("RALPH_ENGINE_TIMEOUT", str(2 * 3600)))
+# Gate 3 — the independent verifier (see gate3()). Each can be set on the command
+# line too: --verify / --no-verify, --verify-model, --verify-access.
+VERIFY_MODE = os.environ.get("RALPH_VERIFY", "auto")             # always | auto | off
+VERIFY_MODEL = os.environ.get("RALPH_VERIFY_MODEL", "sonnet")
+VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 
 # bc-harness's contract is `## Phase N: Title`. Earlier Beer-and-Code repos used
@@ -657,8 +674,28 @@ def kill_tree(proc: subprocess.Popen) -> None:
             proc.kill()
 
 
+def verifier_args() -> list[str]:
+    """Flags of a gate-3 verifier session.
+
+    Never --dangerously-skip-permissions: that flag approves EVERY tool, and then
+    --allowedTools restricts nothing (checked against Claude Code 2.1: a verifier
+    run that way wrote files through PowerShell). `--tools` instead decides which
+    built-in tools exist in the session at all; --strict-mcp-config drops MCP
+    servers, some of which can write elsewhere (GitHub, docs).
+    """
+    tools = ["Read", "Glob", "Grep"]
+    extra: list[str] = []
+    if VERIFY_ACCESS == "shell":
+        shells = ["Bash", "PowerShell"] if os.name == "nt" else ["Bash"]
+        tools += shells
+        # Without pre-approval a headless session's shell call is refused.
+        extra = ["--allowedTools", ",".join(shells)]
+    return ["--model", VERIFY_MODEL, "--strict-mcp-config", "--tools", ",".join(tools), *extra]
+
+
 def run_engine(
-    engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None
+    engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None,
+    role: str = "impl",
 ) -> bool:
     if dry_run:
         log(f"[dry-run] would invoke {engine} with {prompt_path} ({prompt_path.stat().st_size} bytes)")
@@ -682,13 +719,11 @@ def run_engine(
     # produced no files. Resolving the executable's full path lets us drop the
     # shell entirely and stream the prompt in instead.
     exe = shutil.which("claude") or "claude"
-    cmd = [
-        exe,
-        "--dangerously-skip-permissions",
-        "-p",
-        "--output-format", "stream-json",
-        "--verbose",
-    ]
+    cmd = [exe, "-p", "--output-format", "stream-json", "--verbose"]
+    if role == "verify":
+        cmd += verifier_args()
+    else:
+        cmd.insert(1, "--dangerously-skip-permissions")
 
     global ENGINE_SECONDS
     engine_started = time.time()
@@ -729,7 +764,9 @@ def run_engine(
             except OSError:   # the engine died before reading its prompt
                 pass
 
-            progress = StreamProgress(logfh, PROGRESS, tasks)
+            # A verifier's reply is parsed and reported by gate 3, not echoed raw.
+            progress = StreamProgress(logfh, PROGRESS if role == "impl" else "off", tasks,
+                                      echo_result=(role == "impl"))
             for line in proc.stdout:
                 evfh.write(line)
                 progress.feed(line)
@@ -784,12 +821,14 @@ _TASK_ITEM = re.compile(r"^\s*[-*]\s+\[ \]\s+(.+?)\s*$", re.MULTILINE)
 
 def task_titles(phase_text: str) -> list[str]:
     """Titles of the phase's pending `- [ ]` items, in order — what RALPH-TASK <n> counts."""
-    titles = []
-    for raw in _TASK_ITEM.findall(phase_text):
-        title = re.sub(r"\*\*(?:Task|Tarefa)\s*:?\*\*\s*:?\s*", "", raw, flags=re.IGNORECASE)
-        title = title.replace("**", "").replace("`", "").strip()
-        titles.append(title if len(title) <= 80 else title[:77].rstrip() + "...")
-    return titles
+    return [_clean_title(raw) for raw in _TASK_ITEM.findall(phase_text)]
+
+
+def _clean_title(raw: str) -> str:
+    """A task line without its `**Task:**` label and markdown, at most 80 characters."""
+    title = re.sub(r"\*\*(?:Task|Tarefa)\s*:?\*\*\s*:?\s*", "", raw, flags=re.IGNORECASE)
+    title = title.replace("**", "").replace("`", "").strip()
+    return title if len(title) <= 80 else title[:77].rstrip() + "..."
 _TEST_SUMMARY = re.compile(
     r"\b\d+ (?:passed|failed|errors?|skipped)\b(?:[^\n]*?\bin [\d.]+s)?", re.IGNORECASE
 )
@@ -812,7 +851,8 @@ def _block_text(content: object) -> str:
 class StreamProgress:
     """Reads Claude Code's stream-json output; prints progress, writes the text log."""
 
-    def __init__(self, logfh, level: str, tasks: list[str] | None = None) -> None:
+    def __init__(self, logfh, level: str, tasks: list[str] | None = None, echo_result: bool = True) -> None:
+        self.echo_result = echo_result
         self.logfh = logfh
         self.level = level
         self.titles = tasks or []
@@ -976,7 +1016,8 @@ class StreamProgress:
             self._emit(f"engine finished (+{self._elapsed()}, {self.edits} edits)")
         if self.result:
             text = self.result if self.result.endswith("\n") else self.result + "\n"
-            sys.stdout.write(text)
+            if self.echo_result:
+                sys.stdout.write(text)
             self.logfh.write(text)
 
 
@@ -1076,12 +1117,13 @@ def wait_for_reset(reset: datetime | None, wait_number: int) -> None:
 
 
 def run_engine_through_limits(
-    engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None
+    engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None,
+    role: str = "impl",
 ) -> tuple[bool, bool]:
     """Run the engine, sleeping through usage limits. Returns (engine_ok, gave_up_on_limit)."""
     waits = 0
     while True:
-        ok = run_engine(engine, prompt_path, log_path, dry_run, tasks)
+        ok = run_engine(engine, prompt_path, log_path, dry_run, tasks, role)
         if dry_run or not log_path.is_file():
             return ok, False
         hit, reset = detect_usage_limit(log_path.read_text(encoding="utf-8", errors="replace"))
@@ -1709,6 +1751,172 @@ def decide_discovered(input_file: Path, mode: str) -> str:
     return "recheck" if plan_changed else "continue"
 
 
+# ---------------------------------------------------------------------------
+# Gate 3 — an independent verifier session reads the code and rules on every
+# task. Gates 0-2 cannot see a task that was skipped while the suite stayed
+# green, a session that stopped halfway, or a `[x]` that was never true.
+# ---------------------------------------------------------------------------
+
+VERIFY_TEMPLATE = """RALPH-VERIFY — gate 3, independent verification
+
+You are an independent verifier. {access}
+Your only job: read the real code and say, for each task listed below, whether it
+is implemented.
+
+## Tasks to verify
+{task_list}
+
+## What the orchestrator already checked
+- Gate 2, the project's test suite run by the orchestrator outside any agent
+  session: {gate2}
+
+## Rules
+- For each task, check its acceptance criteria against the actual code: files,
+  classes, functions, tests, routes, migrations — whatever the task requires.
+- Missing code, a TODO or placeholder, or a test the task names that does not
+  exist => INCOMPLETE.
+- When in doubt, INCOMPLETE — and say exactly what is missing.
+- A task already marked [x] in the plan is a claim that it was done earlier:
+  verify it like any other.
+- Behaviour you cannot observe by reading (e.g. "the suite passes") is judged
+  from the gate 2 result above together with the tests that exist.
+
+## Output — mandatory
+You run headless: the session ends with this reply. Your LAST lines must be
+exactly one line per task listed above, in order, nothing after them:
+TASK <n>: DONE
+TASK <n>: INCOMPLETE — <what is missing>
+Never end without these lines, and never say you will wait for something.
+
+## Phase being verified
+{phase_body}
+"""
+
+VERIFY_ACCESS_TEXT = {
+    "read-only": "You can only read and search files (Read, Glob, Grep): you\n"
+                 "cannot run commands or change anything.",
+    "shell": "You may run quick, synchronous commands — grep, a single test\n"
+             "(`<the project's python> -m pytest path::test`), `python -c 'import x'`.\n"
+             "Never run the full suite, never run anything in the background, and\n"
+             "never create, edit or delete a file.",
+}
+
+_VERIFY_ITEM = re.compile(r"^\s*[-*]\s+\[[ xX]\]\s+(.+?)\s*$", re.MULTILINE)
+_VERDICT = re.compile(
+    # [ \t], never \s: \s matches the newline and swallows the next task's line.
+    r"^[ \t>*`_\-]*TASK[ \t]+(\d+)[ \t]*:[ \t]*[*`_]*[ \t]*(DONE|INCOMPLETE)\b[*`_]*[ \t]*"
+    r"(?:[—–:-]+[ \t]*)?(.*?)[ \t*`_]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def verify_titles(phase_text: str) -> list[str]:
+    """The tasks gate 3 checks: `- [ ]` and `- [x]` items, in order — never cut `- [-]` ones."""
+    return [_clean_title(raw) for raw in _VERIFY_ITEM.findall(phase_text)]
+
+
+def parse_verdicts(text: str) -> dict[int, tuple[str, str]]:
+    """{task number: (DONE|INCOMPLETE, reason)} — the last line for a number wins."""
+    return {int(n): (kind.upper(), reason.strip()) for n, kind, reason in _VERDICT.findall(text)}
+
+
+def build_verify_prompt(phase: Phase, titles: list[str], gate2: str, attempt: int) -> Path:
+    prompt_path = PROMPT_DIR / f"{phase.path.stem}.verify-{attempt}.txt"
+    prompt_path.write_text(
+        VERIFY_TEMPLATE.format(
+            access=VERIFY_ACCESS_TEXT[VERIFY_ACCESS],
+            task_list="\n".join(f"TASK {n} — {t}" for n, t in enumerate(titles, 1)),
+            gate2=gate2,
+            phase_body=phase.path.read_text(encoding="utf-8"),
+        ),
+        encoding="utf-8",
+    )
+    return prompt_path
+
+
+def gate3(
+    phase: Phase, attempt: int, wrote_code: bool, gate2_ran: bool, gate2: str,
+    input_file: Path, engine: str,
+) -> tuple[bool, str, bool]:
+    """Gate 3. Returns (passed, cause for the fix cycle, gave_up_on_a_usage_limit)."""
+    if VERIFY_MODE == "off":
+        log("  gate 3 skipped (--no-verify)")
+        return True, "", False
+    if VERIFY_MODE == "auto" and attempt == 1 and wrote_code and gate2_ran:
+        # The one case gates 0-2 already cover well: a first attempt that wrote
+        # code and turned a real suite green. Anything else is checked.
+        log("  gate 3 skipped — the first attempt wrote code and the suite is green "
+            "(--verify always checks it anyway)")
+        return True, "", False
+    titles = verify_titles(phase.path.read_text(encoding="utf-8", errors="replace"))
+    if not titles:
+        warn("  gate 3 skipped — the phase lists no `- [ ]` or `- [x]` task to verify")
+        return True, "", False
+
+    prompt_path = build_verify_prompt(phase, titles, gate2, attempt)
+    problem = ""
+    reply = ""
+    verdicts: dict[int, tuple[str, str]] = {}
+    # A verifier that crashed or said nothing is retried once: failing the gate
+    # for it would spend a whole implementation fix cycle on code that may be fine.
+    for run in (1, 2):
+        log_path = LOG_DIR / f"{phase.path.stem}.verify-{attempt}{'' if run == 1 else 'b'}.log"
+        log(f"  gate 3: independent verifier — {len(titles)} task(s), model {VERIFY_MODEL}, "
+            f"{VERIFY_ACCESS}{' (second try)' if run == 2 else ''}")
+        engine_before = ENGINE_SECONDS
+        try:
+            finished, gave_up = run_engine_through_limits(
+                engine, prompt_path, log_path, False, None, role="verify"
+            )
+        finally:   # verifier time is agent time: it counts against the appetite
+            record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
+        if gave_up:
+            return False, "", True
+        reply = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+        verdicts = parse_verdicts(reply)
+        if finished and verdicts:
+            break
+        problem = (f"the verifier did not finish ({ENGINE_ERROR})" if not finished
+                   else "the verifier gave no `TASK <n>: DONE|INCOMPLETE` lines")
+        warn(f"  gate 3: {problem}")
+    else:
+        fail(f"  gate 3 FAILED — {problem}, twice")
+        tail = "\n".join(reply.splitlines()[-30:])
+        return False, (
+            f"The independent verifier could not confirm this phase: {problem}.\n"
+            "Make sure every task is fully implemented and its named tests exist.\n\n"
+            f"Last lines of the verifier:\n{tail}"
+        ), False
+
+    for n, title in enumerate(titles, 1):
+        kind, reason = verdicts.get(n, ("MISSING", "no verdict"))
+        if kind == "DONE":
+            print(f"    {C.GREEN}✔ TASK {n}: {title}{C.OFF}")
+        else:
+            print(f"    {C.RED}✘ TASK {n}: {title} — {reason or kind.lower()}{C.OFF}")
+
+    missing = [n for n in range(1, len(titles) + 1) if n not in verdicts]
+    incomplete = [n for n, (kind, _) in verdicts.items() if kind == "INCOMPLETE" and n <= len(titles)]
+    if missing:
+        fail(f"  gate 3 FAILED — the verifier covered {len(titles) - len(missing)} of {len(titles)} tasks")
+        return False, (
+            f"The independent verifier covered only {len(titles) - len(missing)} of {len(titles)} tasks "
+            f"(no verdict for task(s) {', '.join(map(str, missing))}). Make sure each of them is "
+            "implemented in a way that can be found in the code."
+        ), False
+    if incomplete:
+        fail(f"  gate 3 FAILED — {len(incomplete)} of {len(titles)} task(s) incomplete")
+        lines = "\n".join(
+            f"- TASK {n} ({titles[n - 1]}): {verdicts[n][1] or 'incomplete'}" for n in sorted(incomplete)
+        )
+        return False, (
+            "An independent verifier read the code and found these tasks incomplete:\n"
+            f"{lines}\n\nFinish them; the tasks it confirmed are done — do not undo them."
+        ), False
+    success(f"  gate 3 PASSED — {len(titles)}/{len(titles)} tasks confirmed in the code")
+    return True, "", False
+
+
 def run_phase(
     phase: Phase,
     index: int,
@@ -1794,33 +2002,44 @@ def run_phase(
                     warn(f"  gate 2: {problem}")
 
         if test_cmd is None:
-            warn("  gate 2 skipped — still no test command; only your review stands here")
-            ok = True
-            break
-
-        log(f"  gate 2: running {' '.join(test_cmd)}")
-        passed, tail = run_tests(test_cmd)
-        # Whatever the suite itself wrote (.coverage, a sqlite file, caches) is not
-        # work the agent did: remember it so the no-op guard below ignores it.
-        suite_paths |= changed_paths(engine_state, snapshot())
-        if passed:
+            warn("  gate 2 skipped — still no test command; gate 3 is the only check left")
+            gate2 = "not run — the project has no test command yet, so you are the only check of this phase"
+        else:
+            log(f"  gate 2: running {' '.join(test_cmd)}")
+            passed, tail = run_tests(test_cmd)
+            # Whatever the suite itself wrote (.coverage, a sqlite file, caches) is
+            # not work the agent did: remember it so the no-op guard ignores it.
+            suite_paths |= changed_paths(engine_state, snapshot())
+            if not passed:
+                fail("  gate 2 FAILED — the suite is red")
+                if attempt <= MAX_RETRIES:
+                    cause = (
+                        "The project's test suite fails after your changes.\n\n"
+                        f"Command run (by the orchestrator, not inside your session):\n"
+                        f"    {' '.join(test_cmd)}\n\n"
+                        "Output:\n```\n" + tail + "\n```"
+                    )
+                    if not wrote_code:
+                        cause += (
+                            "\n\nNote: your session wrote no files at all. If you believed this "
+                            "phase was already implemented, that belief is wrong — the suite is red."
+                        )
+                    prompt_path = build_retry_prompt(phase, input_file, cause)
+                continue
             success("  gate 2 PASSED — suite is green")
+            summary = _TEST_SUMMARY.findall(tail)
+            gate2 = f"green — `{' '.join(test_cmd)}` passed" + (f" ({summary[-1]})" if summary else "")
+
+        # Gate 3 — an independent verifier reads the code, task by task.
+        passed3, cause, gave_up_on_limit = gate3(
+            phase, attempt, wrote_code, test_cmd is not None, gate2, input_file, engine
+        )
+        if gave_up_on_limit:
+            break
+        if passed3:
             ok = True
             break
-
-        fail("  gate 2 FAILED — the suite is red")
         if attempt <= MAX_RETRIES:
-            cause = (
-                "The project's test suite fails after your changes.\n\n"
-                f"Command run (by the orchestrator, not inside your session):\n"
-                f"    {' '.join(test_cmd)}\n\n"
-                "Output:\n```\n" + tail + "\n```"
-            )
-            if not wrote_code:
-                cause += (
-                    "\n\nNote: your session wrote no files at all. If you believed this "
-                    "phase was already implemented, that belief is wrong — the suite is red."
-                )
             prompt_path = build_retry_prompt(phase, input_file, cause)
 
     duration = int(time.time() - started)
@@ -1902,9 +2121,31 @@ def main() -> int:
         help="kill a session that runs longer than this and fail the attempt "
         "(default: 120, or RALPH_ENGINE_TIMEOUT in seconds)",
     )
+    parser.add_argument(
+        "--verify", choices=["always", "auto", "off"],
+        help="gate 3, the independent verifier session: always, auto (default: skips only a first "
+        "attempt that wrote code and passed a real suite), or off. Env: RALPH_VERIFY",
+    )
+    parser.add_argument("--no-verify", action="store_true", help="same as --verify off")
+    parser.add_argument("--verify-model", help="verifier model (default: sonnet). Env: RALPH_VERIFY_MODEL")
+    parser.add_argument(
+        "--verify-access", choices=["read-only", "shell"],
+        help="what the verifier may use: shell (default: Read, Glob, Grep and a pre-approved "
+        "shell for quick checks such as one test; not enforced read-only) or read-only (only "
+        "Read, Glob, Grep — it cannot change anything). Env: RALPH_VERIFY_ACCESS",
+    )
     args = parser.parse_args()
 
-    global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT
+    global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS
+    VERIFY_MODE = "off" if args.no_verify else (args.verify or VERIFY_MODE)
+    VERIFY_MODEL = args.verify_model or VERIFY_MODEL
+    VERIFY_ACCESS = args.verify_access or VERIFY_ACCESS
+    if VERIFY_MODE not in ("always", "auto", "off"):
+        fail(f"Invalid RALPH_VERIFY: '{VERIFY_MODE}' — use always, auto or off.")
+        return 1
+    if VERIFY_ACCESS not in VERIFY_ACCESS_TEXT:
+        fail(f"Invalid RALPH_VERIFY_ACCESS: '{VERIFY_ACCESS}' — use read-only or shell.")
+        return 1
     if args.engine_timeout:
         ENGINE_TIMEOUT = args.engine_timeout * 60
     NO_LIMIT_WAIT = NO_LIMIT_WAIT or args.no_limit_wait

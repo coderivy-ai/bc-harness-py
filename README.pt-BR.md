@@ -360,6 +360,18 @@ Corrigido na 0.6.5:
 - **Arquivos escritos pela execução dos testes** (`.coverage`, um sqlite) não contam mais como trabalho do agente: uma sessão que não mudou nada e ainda tem tasks `- [ ]` é recusada mesmo quando a suíte deixa arquivos para trás.
 - **Sem commits vazios** — uma fase já implementada é marcada como concluída sem commit `feat:`.
 
+Gate 3 no `ralph.py` (desde a 0.7.0) — uma sessão verificadora independente lê o código e dá a cada task `- [ ]`/`- [x]` um veredito `TASK <n>: DONE|INCOMPLETE`; qualquer INCOMPLETE ou veredito ausente inicia um ciclo de correção com os motivos do verificador.
+
+| Opção | Efeito |
+|---|---|
+| `--verify auto` (padrão) | pula o verificador só numa primeira tentativa que escreveu código e passou numa suíte real; roda quando a sessão não escreveu nada, em todo ciclo de correção e quando não há comando de teste |
+| `--verify always` / `off`, `--no-verify` | em toda tentativa / nunca (`RALPH_VERIFY`) |
+| `--verify-model` | modelo do verificador, padrão `sonnet` (`RALPH_VERIFY_MODEL`) |
+| `--verify-access shell` (padrão) | Read, Glob, Grep e um Bash/PowerShell pré-aprovado para checagens rápidas como um teste — sem pedidos de permissão; instruído, não impedido, a não alterar nada (`RALPH_VERIFY_ACCESS`) |
+| `--verify-access read-only` | a sessão só tem Read, Glob e Grep — não consegue alterar nada |
+
+O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
+
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)
 
 Emprestado do [Shape Up](https://basecamp.com/shapeup), da Basecamp: fixe o tempo, deixe o escopo variar. Um plano pode declarar quanto vale, e quando o trabalho passa disso, **quem decide o que cede é o desenvolvedor — nunca o loop**. O orçamento é **opcional**: sem a linha, ou com `<!-- appetite: none -->`, tudo roda exatamente como antes.
