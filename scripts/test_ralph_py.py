@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -45,6 +46,11 @@ counter.write_text(str(n))
 prompt = sys.stdin.buffer.read()
 (state / f"prompt-{n}.txt").write_bytes(prompt.replace(b"\r\n", b"\n"))
 call = calls[min(n, len(calls)) - 1]
+if call.get("sleep"):
+    import time
+    (state / "sleeping").write_text(str(os.getpid()))
+    time.sleep(call["sleep"])
+    (state / "woke").write_text("the engine was not killed")
 for path, content in (call.get("write") or {}).items():
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(content, encoding="utf-8")
@@ -107,7 +113,10 @@ class RalphCase(unittest.TestCase):
         path.write_text(textwrap.dedent(text), encoding="utf-8")
         return path
 
-    def run_ralph(self, plan_rel: str, calls: list[dict], *extra: str) -> subprocess.CompletedProcess:
+    def run_ralph(
+        self, plan_rel: str, calls: list[dict], *extra: str,
+        test_cmd: str | None = "default", git: bool = False, env_extra: dict | None = None,
+    ) -> subprocess.CompletedProcess:
         calls_file = self.state / "calls.json"
         calls_file.write_text(json.dumps(calls), encoding="utf-8")
         env = dict(os.environ)
@@ -117,11 +126,15 @@ class RalphCase(unittest.TestCase):
             MOCK_CALLS=str(calls_file),
             PYTHONIOENCODING="utf-8",
         )
+        env.update(env_extra or {})
         env.pop("CLAUDECODE", None)
-        cmd = [
-            sys.executable, str(RALPH), "--input", plan_rel, "--yes", "--no-git",
-            "--on-budget", "ignore", "--test-cmd", f"{sys.executable} check.py", *extra,
-        ]
+        cmd = [sys.executable, str(RALPH), "--input", plan_rel, "--yes", "--on-budget", "ignore", *extra]
+        if not git:
+            cmd.append("--no-git")
+        if test_cmd == "default":
+            test_cmd = f'"{sys.executable}" check.py'
+        if test_cmd is not None:
+            cmd += ["--test-cmd", test_cmd]
         return subprocess.run(
             cmd, cwd=self.proj, env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120,
@@ -313,6 +326,159 @@ class GateZero(RalphCase):
         self.assertEqual(proc.returncode, 0, self.show(proc))
         self.assertEqual(self.progress(), ["phase-01-setup.md"])
         self.assertIn("error_max_turns", self.prompt(2))
+
+
+ONE_PHASE = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+
+
+class TestCommand(RalphCase):
+    """Stage 2, fix 5: --test-cmd is parsed like a shell would, and resolved like one."""
+
+    def test_quoted_path_with_spaces(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        self.need("a.txt")
+        self.write("my tests/check.py", CHECK)
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}],
+                              test_cmd=f'"{sys.executable}" "my tests/check.py"')
+        self.assertIn("gate 2 PASSED", proc.stdout, self.show(proc))
+
+    def test_command_found_through_pathext(self) -> None:
+        # `npm test` on Windows is npm.cmd: the bare name must resolve, without a shell.
+        if os.name == "nt":
+            (self.bin / "runtests.cmd").write_text(f'@"{sys.executable}" check.py\r\n', encoding="utf-8")
+        else:
+            shim = self.bin / "runtests"
+            shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" check.py\n')
+            shim.chmod(0o755)
+        self.write("PLAN.md", ONE_PHASE)
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], test_cmd="runtests")
+        self.assertIn("gate 2 PASSED", proc.stdout, self.show(proc))
+
+    def test_detected_runner_missing_from_the_venv_stops_before_any_phase(self) -> None:
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(self.proj / ".venv")], check=True)
+        (self.proj / "tests").mkdir()
+        self.write("PLAN.md", ONE_PHASE)
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], test_cmd=None)
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertRegex(proc.stdout, r"(?i)pytest is not installed", self.show(proc))
+        self.assertEqual(self.calls_made(), 0, self.show(proc))
+
+
+class EngineTimeout(RalphCase):
+    """Stage 2, fix 6: a hung engine is killed — the whole process tree — and fails gate 0."""
+
+    def test_hung_engine_is_killed(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        self.need()
+        started = time.time()
+        proc = self.run_ralph("PLAN.md", [{"sleep": 60}], env_extra={"RALPH_ENGINE_TIMEOUT": "3"})
+        self.assertLess(time.time() - started, 50, self.show(proc))
+        self.assertIn("gate 0 FAILED", proc.stdout, self.show(proc))
+        self.assertRegex(proc.stdout, r"(?i)timed out", self.show(proc))
+        time.sleep(1)
+        self.assertFalse((self.state / "woke").exists(), "the engine process outlived the timeout")
+        self.assertEqual(self.progress(), [])
+
+    @unittest.skipIf(os.name == "nt", "no portable way to send Ctrl+C to a child on Windows")
+    def test_ctrl_c_kills_the_engine_and_leaves_the_phase_pending(self) -> None:
+        import signal
+        self.write("PLAN.md", ONE_PHASE)
+        calls_file = self.state / "calls.json"
+        calls_file.write_text(json.dumps([{"sleep": 60}]), encoding="utf-8")
+        env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
+                   MOCK_STATE=str(self.state), MOCK_CALLS=str(calls_file))
+        proc = subprocess.Popen(
+            [sys.executable, str(RALPH), "--input", "PLAN.md", "--yes", "--no-git", "--on-budget", "ignore"],
+            cwd=self.proj, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        for _ in range(100):
+            if (self.state / "sleeping").exists():
+                break
+            time.sleep(0.1)
+        proc.send_signal(signal.SIGINT)
+        out, _ = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 130, out)
+        self.assertRegex(out, r"(?i)interrupted")
+        time.sleep(1)
+        self.assertFalse((self.state / "woke").exists(), "the engine process outlived Ctrl+C")
+        ledger = json.loads((self.proj / ".phases" / "appetite.json").read_text(encoding="utf-8"))
+        self.assertIn("PLAN.md", json.dumps(ledger))
+
+
+class ReSplit(RalphCase):
+    """Stage 2, fix 7: re-splitting mid-run keeps the logs and prompts of finished phases."""
+
+    def test_mid_run_resplit_keeps_logs(self) -> None:
+        import importlib.util
+        self.write("PLAN.md", plan("## Phase 1: One\n\n- [ ] a\n", "## Phase 2: Two\n\n- [ ] b\n"))
+        spec = importlib.util.spec_from_file_location("ralph_under_test", RALPH)
+        ralph = importlib.util.module_from_spec(spec)
+        sys.modules["ralph_under_test"] = ralph
+        cwd = os.getcwd()
+        os.chdir(self.proj)
+        try:
+            spec.loader.exec_module(ralph)
+            ralph.log = ralph.success = ralph.warn = lambda *a, **k: None
+            ralph.split_phases(Path("PLAN.md"))
+            (ralph.LOG_DIR / "phase-01-one.log").write_text("what phase 1 did", encoding="utf-8")
+            (ralph.PROMPT_DIR / "phase-01-one.txt").write_text("prompt 1", encoding="utf-8")
+            ralph.split_phases(Path("PLAN.md"), keep_logs=True)
+            self.assertTrue((ralph.LOG_DIR / "phase-01-one.log").exists())
+            self.assertTrue((ralph.PROMPT_DIR / "phase-01-one.txt").exists())
+            self.assertTrue((ralph.PHASES_DIR / "phase-02-two.md").exists())
+        finally:
+            os.chdir(cwd)
+
+
+class NoOpGuard(RalphCase):
+    """Stage 2, fix 8: files the TEST RUN writes are not work the agent did."""
+
+    def test_files_written_by_the_suite_do_not_count_as_work(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        self.write("touch.py", "from pathlib import Path\nPath('test.db').write_text('x')\nprint('1 passed')\n")
+        proc = self.run_ralph("PLAN.md", [{"say": ["I have a question first."]}],
+                              test_cmd=f'"{sys.executable}" touch.py')
+        self.assertIn("NOT MARKED DONE", proc.stdout, self.show(proc))
+        self.assertEqual(self.progress(), [])
+
+
+class Commits(RalphCase):
+    """Stage 2, fix 9: a phase that changed nothing gets no (empty) commit."""
+
+    def git(self, *args: str) -> str:
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        return subprocess.run(["git", *args], cwd=self.proj, env=env, capture_output=True,
+                              text=True, check=True).stdout.strip()
+
+    def setUp(self) -> None:
+        super().setUp()
+        if shutil.which("git") is None:
+            self.skipTest("git not installed")
+        self.git("init", "-q")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+
+    def test_already_implemented_phase_makes_no_commit(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [x] Create `a.txt`\n"))
+        self.write(".gitignore", ".phases/\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        proc = self.run_ralph("PLAN.md", [{}], git=True)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "1", self.show(proc))
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+
+    def test_phase_with_work_is_committed(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        self.write(".gitignore", ".phases/\n")
+        self.need("a.txt")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], git=True)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2", self.show(proc))
 
 
 if __name__ == "__main__":

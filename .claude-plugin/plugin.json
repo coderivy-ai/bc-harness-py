@@ -1,6 +1,6 @@
 {
   "name": "bc-harness-py",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "Beer and Code harness (Python edition) — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects.",
   "author": {
     "name": "Beer and Code",

@@ -26,6 +26,12 @@ at the next non-phase `## ` heading. .progress belongs to one plan
 (.progress-plan), with other plans' progress stashed as .progress@<key>. Gate 0
 reads the session's `result` event instead of trusting the exit code.
 
+Fixed in 0.6.5. --test-cmd is parsed with quotes and resolved through PATHEXT; a
+detected pytest missing from its interpreter stops the run before phase 1. A
+session past --engine-timeout (default 120 min) is killed with its process tree;
+Ctrl+C kills it too and exits 130. A mid-run re-split keeps logs and prompts.
+Files the test run writes don't count as the agent's work. No empty commits.
+
 Reads a phase plan (docs/project-phases.md), splits it into individual phases,
 and feeds each one to Claude Code for implementation, retrying on failure and
 committing after each success.
@@ -80,6 +86,7 @@ Usage:
     python ralph.py --test-cmd "pytest -q"           # override gate 2
     python ralph.py --yes                            # no confirmation prompt
     python ralph.py --progress tools                 # also show every edit and command
+    python ralph.py --engine-timeout 60              # kill a session after 60 minutes
 
 After every phase it prints the files that were added, modified and removed, so
 you can see what the phase produced without needing git.
@@ -98,8 +105,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -119,6 +128,9 @@ BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
 ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
 ENGINE_ERROR = ""      # why the last engine run failed gate 0 ("" = it did not)
+# A session that runs longer than this is killed and fails gate 0. Seconds;
+# --engine-timeout sets it in minutes.
+ENGINE_TIMEOUT = float(os.environ.get("RALPH_ENGINE_TIMEOUT", str(2 * 3600)))
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 
 # bc-harness's contract is `## Phase N: Title`. Earlier Beer-and-Code repos used
@@ -271,6 +283,49 @@ def detect_test_cmd() -> list[str] | None:
     return None
 
 
+def parse_cmd(text: str) -> list[str]:
+    """Split --test-cmd like a shell: quotes group words, `"C:\\My Py\\python.exe" -m pytest`.
+
+    str.split() broke any quoted argument. POSIX shlex would eat the backslashes of
+    a Windows path, so on Windows backslash is not an escape character.
+    """
+    import shlex
+
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    if os.name == "nt":
+        lexer.escape = ""
+    return list(lexer)
+
+
+def resolve_cmd(cmd: list[str]) -> list[str]:
+    """Resolve the program the way a shell would, PATHEXT included.
+
+    `npm test` on Windows is npm.cmd: without resolution the bare name raises
+    OSError, and gate 2 fails every attempt for a reason that has nothing to do
+    with the code. A resolved .cmd runs fine without a shell.
+    """
+    exe = shutil.which(cmd[0]) if cmd else None
+    return [exe, *cmd[1:]] if exe else cmd
+
+
+def runner_problem(test_cmd: list[str]) -> str:
+    """Why `<python> -m pytest` cannot run, or "" when it can (or is not that shape)."""
+    if len(test_cmd) < 3 or test_cmd[1:3] != ["-m", "pytest"]:
+        return ""
+    try:
+        probe = subprocess.run(
+            [test_cmd[0], "-c", "import pytest"], capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"{test_cmd[0]} could not be started: {exc}"
+    if probe.returncode != 0:
+        where = "the project's .venv" if ".venv" in test_cmd[0] else f"{test_cmd[0]} (there is no .venv)"
+        return f"pytest is not installed in {where}"
+    return ""
+
+
 def run_tests(test_cmd: list[str]) -> tuple[bool, str]:
     """Gate 2: run the suite from here, NOT inside the agent's session.
 
@@ -287,10 +342,8 @@ def run_tests(test_cmd: list[str]) -> tuple[bool, str]:
 
     try:
         proc = subprocess.run(
-            test_cmd, capture_output=True, text=True, env=env,
+            resolve_cmd(test_cmd), capture_output=True, text=True, env=env,
             encoding="utf-8", errors="replace", timeout=1800,
-            # npm resolves through npm.cmd on Windows, which needs the shell.
-            shell=(os.name == "nt" and test_cmd[0].endswith(".cmd")),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"could not run {' '.join(test_cmd)}: {exc}"
@@ -298,6 +351,11 @@ def run_tests(test_cmd: list[str]) -> tuple[bool, str]:
     output = (proc.stdout or "") + (proc.stderr or "")
     tail = "\n".join(output.splitlines()[-40:])
     return proc.returncode == 0, tail
+
+
+def changed_paths(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> set[str]:
+    """Paths added, removed or modified between two snapshots."""
+    return {p for p in set(before) | set(after) if before.get(p) != after.get(p)}
 
 
 def report_changes(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> None:
@@ -379,9 +437,19 @@ def preflight(engine: str, input_file: Path, dry_run: bool, no_git: bool) -> boo
     return use_git
 
 
-def split_phases(input_file: Path) -> list[Phase]:
-    """Split the plan on '## Phase N' headings into one file per phase."""
+def split_phases(input_file: Path, keep_logs: bool = False) -> list[Phase]:
+    """Split the plan on '## Phase N' headings into one file per phase.
+
+    keep_logs: a re-split in the MIDDLE of a run (after the plan changed) rewrites
+    only the phase files and the manifest. Wiping .phases/ there would delete the
+    logs and prompts of phases this run already finished — the only record of
+    what they did when there is no git.
+    """
     log(f"Splitting {input_file} into phases...")
+    if keep_logs and PHASES_DIR.is_dir():
+        for old in PHASES_DIR.glob("phase-*.md"):
+            old.unlink()
+        return _split_into_files(input_file)
 
     # Preserve run state across re-splits: .progress so a resumed run skips finished
     # phases, the appetite ledger so spent time is not forgotten, and the list of
@@ -396,7 +464,12 @@ def split_phases(input_file: Path) -> list[Phase]:
         d.mkdir(parents=True, exist_ok=True)
     for path, data in preserved.items():
         path.write_bytes(data)
+    return _split_into_files(input_file)
 
+
+def _split_into_files(input_file: Path) -> list[Phase]:
+    for d in (PHASES_DIR, LOG_DIR, PROMPT_DIR):
+        d.mkdir(parents=True, exist_ok=True)
     phases: list[Phase] = []
     current: Path | None = None
     fence: str | None = None   # the ``` / ~~~ marker of the code block we are in
@@ -570,6 +643,20 @@ def build_retry_prompt(phase: Phase, input_file: Path, output: str) -> Path:
     return prompt_path
 
 
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Kill a process and everything it started."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        # proc is claude.cmd's cmd.exe; node and the tools hang below it.
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+
+
 def run_engine(
     engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None
 ) -> bool:
@@ -606,6 +693,7 @@ def run_engine(
     global ENGINE_SECONDS
     engine_started = time.time()
     events_path = log_path.with_suffix(".jsonl")
+    timed_out = threading.Event()
     with log_path.open("w", encoding="utf-8") as logfh, \
             events_path.open("w", encoding="utf-8") as evfh:
         proc = subprocess.Popen(
@@ -617,30 +705,58 @@ def run_engine(
             text=True,
             encoding="utf-8",
             errors="replace",
+            # Own process group on POSIX, so the whole tree can be killed at once
+            # (claude spawns node, which spawns tools). Windows uses taskkill /T.
+            start_new_session=(os.name != "nt"),
         )
         assert proc.stdin is not None and proc.stdout is not None
-        # Prompts are a few KB — comfortably inside the pipe buffer, so writing
-        # it all before reading any output cannot deadlock.
-        proc.stdin.write(prompt)
-        proc.stdin.close()
 
-        progress = StreamProgress(logfh, PROGRESS, tasks)
-        for line in proc.stdout:
-            evfh.write(line)
-            progress.feed(line)
-        proc.wait()
-        progress.finish()
+        # A hung session would otherwise hang the whole loop, forever. The timer
+        # kills the process tree; that closes stdout and ends the read loop below.
+        def on_timeout() -> None:
+            timed_out.set()
+            kill_tree(proc)
 
-    # Only the engine's own wall time counts against the appetite — never the
-    # time spent sleeping through a usage limit, which happens outside this call.
-    ENGINE_SECONDS += time.time() - engine_started
+        timer = threading.Timer(ENGINE_TIMEOUT, on_timeout)
+        timer.daemon = True
+        timer.start()
+        try:
+            # Prompts are a few KB — comfortably inside the pipe buffer, so writing
+            # it all before reading any output cannot deadlock.
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+            except OSError:   # the engine died before reading its prompt
+                pass
+
+            progress = StreamProgress(logfh, PROGRESS, tasks)
+            for line in proc.stdout:
+                evfh.write(line)
+                progress.feed(line)
+            proc.wait()
+            progress.finish()
+        except KeyboardInterrupt:
+            # Ctrl+C: never leave a session running unattended behind us.
+            kill_tree(proc)
+            raise
+        finally:
+            timer.cancel()
+            # Only the engine's own wall time counts against the appetite — never
+            # the time spent sleeping through a usage limit, which happens outside
+            # this call. Counted even when interrupted: that time was spent.
+            ENGINE_SECONDS += time.time() - engine_started
 
     # Gate 0. The exit code alone is not proof the session finished: claude -p
     # can exit 0 after an error result (max turns, an execution error), and a
     # session cut off mid-stream never emits its `result` event at all. Read the
     # result event, as ralph.sh does.
     global ENGINE_ERROR
-    if proc.returncode != 0:
+    if timed_out.is_set():
+        ENGINE_ERROR = (
+            f"the engine timed out after {format_duration(int(ENGINE_TIMEOUT))} and was killed "
+            "(raise it with --engine-timeout MINUTES)"
+        )
+    elif proc.returncode != 0:
         ENGINE_ERROR = f"the engine exited with code {proc.returncode}"
     elif not progress.saw_result:
         ENGINE_ERROR = "the session ended without a result event (it was cut off before finishing)"
@@ -984,8 +1100,14 @@ def run_engine_through_limits(
 
 
 def git_commit(title: str) -> None:
+    # A phase that was already implemented changes nothing: it is marked done,
+    # but gets no commit — an empty `feat:` commit would claim work nobody did
+    # (ralph.sh behaves the same way).
     subprocess.run(["git", "add", "-A"], check=False)
-    subprocess.run(["git", "commit", "-m", f"feat: {title}", "--allow-empty"], check=False)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"], check=False).returncode == 0:
+        log("Nothing changed — no commit (the phase was already implemented)")
+        return
+    subprocess.run(["git", "commit", "-q", "-m", f"feat: {title}"], check=False)
     log("Commit created")
 
 
@@ -1608,6 +1730,8 @@ def run_phase(
     tasks = task_titles(phase.path.read_text(encoding="utf-8", errors="replace"))
     ok = False
     gave_up_on_limit = False
+    suite_paths: set[str] = set()     # files the test runs wrote, not the agent
+    agent_changed: set[str] = set()   # files the agent's sessions changed
 
     for attempt in range(1, MAX_RETRIES + 2):
         if attempt > 1:
@@ -1616,9 +1740,14 @@ def run_phase(
         # Gate 0 — did the engine actually finish? Usage limits are slept through
         # inside run_engine_through_limits and never reach this point as failures.
         engine_before = ENGINE_SECONDS
-        engine_ok, gave_up_on_limit = run_engine_through_limits(
-            engine, prompt_path, log_path, dry_run, tasks
-        )
+        try:
+            engine_ok, gave_up_on_limit = run_engine_through_limits(
+                engine, prompt_path, log_path, dry_run, tasks
+            )
+        except KeyboardInterrupt:
+            if not dry_run:   # the time was spent: the appetite ledger keeps it
+                record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
+            raise
         if not dry_run:
             # Every attempt counts, fix cycles included — that is what was spent.
             record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
@@ -1644,7 +1773,9 @@ def run_phase(
         # was already implemented correctly writes nothing, and that's fine.
         # It earns its keep by explaining *why* a later gate failed — and, after the
         # loop, by refusing a no-op phase that still has pending `- [ ]` tasks.
-        wrote_code = snapshot() != before
+        engine_state = snapshot()
+        agent_changed = changed_paths(before, engine_state) - suite_paths
+        wrote_code = bool(agent_changed)
 
         # Gate 2 — the suite, run by us rather than by the agent.
         #
@@ -1656,6 +1787,11 @@ def run_phase(
             test_cmd = detect_test_cmd()
             if test_cmd:
                 log(f"  gate 2 now available: {' '.join(test_cmd)}")
+                problem = runner_problem(test_cmd)
+                if problem:
+                    # The phase created the tests but not the runner: let the fix
+                    # cycle install it — that is part of the phase's work.
+                    warn(f"  gate 2: {problem}")
 
         if test_cmd is None:
             warn("  gate 2 skipped — still no test command; only your review stands here")
@@ -1664,6 +1800,9 @@ def run_phase(
 
         log(f"  gate 2: running {' '.join(test_cmd)}")
         passed, tail = run_tests(test_cmd)
+        # Whatever the suite itself wrote (.coverage, a sqlite file, caches) is not
+        # work the agent did: remember it so the no-op guard below ignores it.
+        suite_paths |= changed_paths(engine_state, snapshot())
         if passed:
             success("  gate 2 PASSED — suite is green")
             ok = True
@@ -1693,7 +1832,7 @@ def run_phase(
         # recorded as done. A phase that is genuinely already implemented has its
         # tasks marked [x] in the plan, so it still completes with no changes.
         pending = pending_tasks(phase)
-        if pending and snapshot() == before:
+        if pending and not agent_changed:
             fail(
                 f"{phase.title} — NOT MARKED DONE: no files changed, "
                 f"but the phase still has {pending} pending [ ] task(s)"
@@ -1758,9 +1897,16 @@ def main() -> int:
         help="live progress while a phase runs: tasks (default: each task and test run), "
         "tools (also every edit and command), or off",
     )
+    parser.add_argument(
+        "--engine-timeout", type=float, metavar="MINUTES",
+        help="kill a session that runs longer than this and fail the attempt "
+        "(default: 120, or RALPH_ENGINE_TIMEOUT in seconds)",
+    )
     args = parser.parse_args()
 
-    global NO_LIMIT_WAIT, PROGRESS
+    global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT
+    if args.engine_timeout:
+        ENGINE_TIMEOUT = args.engine_timeout * 60
     NO_LIMIT_WAIT = NO_LIMIT_WAIT or args.no_limit_wait
     PROGRESS = args.progress
 
@@ -1775,13 +1921,21 @@ def main() -> int:
 
     # Gate 2's command, resolved once for the whole run.
     if args.test_cmd:
-        test_cmd = args.test_cmd.split()
+        test_cmd = parse_cmd(args.test_cmd)
     elif args.dry_run:
         test_cmd = None
     else:
         test_cmd = detect_test_cmd()
         if test_cmd:
             log(f"Gate 2 test command: {' '.join(test_cmd)}")
+            # Same preflight as ralph.sh: a runner missing from the environment
+            # makes every gate 2 fail and burns every fix cycle for nothing.
+            problem = runner_problem(test_cmd)
+            if problem:
+                fail(f"Gate 2 cannot run: {problem}.")
+                fail(f"Install the project's dependencies first (e.g. {test_cmd[0]} -m pip install pytest),")
+                fail("or pass --test-cmd '<cmd>' to use another command.")
+                return 1
         else:
             # Normal on a greenfield build — nothing exists yet. Each phase
             # re-detects, so gate 2 switches itself on once tests/ appears.
@@ -1851,7 +2005,7 @@ def main() -> int:
         if discovered == "recheck":
             # A chosen solution added a task to the plan: re-split so the phase files
             # (same names) carry it into the next prompt.
-            all_phases = split_phases(input_file)
+            all_phases = split_phases(input_file, keep_logs=True)
             appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
         while appetite.declared:
             status = budget_status(input_file, all_phases, appetite)
@@ -1863,7 +2017,7 @@ def main() -> int:
             if decision == "stop":
                 return False
             # 'recheck': the plan file changed (tasks cut or a re-bet) — re-split and re-read.
-            all_phases = split_phases(input_file)
+            all_phases = split_phases(input_file, keep_logs=True)
             appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
         return True
 
@@ -1899,7 +2053,7 @@ def main() -> int:
         if discovered == "stop":
             budget_stopped = True
         elif discovered == "recheck":
-            all_phases = split_phases(input_file)
+            all_phases = split_phases(input_file, keep_logs=True)
 
     total_duration = int(time.time() - start)
 
@@ -1955,4 +2109,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print()
+        warn("Interrupted — the engine was stopped; the current phase stays pending.")
+        warn("Re-run to resume: finished phases are skipped.")
+        sys.exit(130)

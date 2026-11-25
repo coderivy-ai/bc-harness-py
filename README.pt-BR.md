@@ -351,6 +351,15 @@ Corrigido na 0.6.4:
 - **O progresso pertence a um plano.** `.phases/.progress` mantém o formato do `ralph.sh`, mas `.phases/.progress-plan` registra de quem ele é; trocar de plano guarda o progresso à parte (`.progress@<chave>`) e o restaura na volta — "Phase 1: Setup" de um plano de feature não é mais pulada porque o plano init terminou a sua. Edições que o ralph faz no plano durante o run (cortes, re-bets, no-gos) preservam o progresso.
 - **O gate 0 lê o evento `result` da sessão**, como o `ralph.sh`: exit code 0 com resultado de erro, ou uma sessão que termina sem ele, agora reprova o gate.
 
+Corrigido na 0.6.5:
+
+- **`--test-cmd` é interpretado como num shell** (aspas agrupam palavras; barras invertidas do Windows sobrevivem) e o programa é resolvido pelo PATH/PATHEXT, então `--test-cmd "npm test"` funciona no Windows.
+- **Runner de testes ausente para o run antes da fase 1**: quando o comando detectado é `<python> -m pytest` e o pytest não está instalado nesse interpretador, o ralph avisa e sai com 1 em vez de reprovar todo gate 2.
+- **Timeout do engine** — uma sessão que passa de `--engine-timeout` minutos (padrão 120; `RALPH_ENGINE_TIMEOUT` em segundos) é encerrada com toda a árvore de processos e reprova o gate 0. **Ctrl+C** também encerra a sessão, registra o tempo gasto no ledger do apetite e sai com 130, deixando a fase pendente.
+- **Um re-split no meio do run preserva logs e prompts** das fases concluídas (antes apagava `.phases/`).
+- **Arquivos escritos pela execução dos testes** (`.coverage`, um sqlite) não contam mais como trabalho do agente: uma sessão que não mudou nada e ainda tem tasks `- [ ]` é recusada mesmo quando a suíte deixa arquivos para trás.
+- **Sem commits vazios** — uma fase já implementada é marcada como concluída sem commit `feat:`.
+
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)
 
 Emprestado do [Shape Up](https://basecamp.com/shapeup), da Basecamp: fixe o tempo, deixe o escopo variar. Um plano pode declarar quanto vale, e quando o trabalho passa disso, **quem decide o que cede é o desenvolvedor — nunca o loop**. O orçamento é **opcional**: sem a linha, ou com `<!-- appetite: none -->`, tudo roda exatamente como antes.

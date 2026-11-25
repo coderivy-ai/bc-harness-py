@@ -380,6 +380,15 @@ Fixed in 0.6.4:
 - **Progress belongs to one plan.** `.phases/.progress` keeps `ralph.sh`'s format, but `.phases/.progress-plan` records whose it is; switching plans sets it aside (`.progress@<key>`) and restores it when you come back, so "Phase 1: Setup" in a feature plan is no longer skipped because the init plan finished its own. Edits ralph makes to the plan mid-run (cuts, re-bets, no-gos) keep the progress.
 - **Gate 0 reads the session's `result` event**, as `ralph.sh` does: exit code 0 with an error result, or a session that ends without one, now fails the gate.
 
+Fixed in 0.6.5:
+
+- **`--test-cmd` is parsed like a shell** (quotes group words; Windows backslashes survive) and the program is resolved through PATH/PATHEXT, so `--test-cmd "npm test"` works on Windows.
+- **A missing test runner stops the run before phase 1**: when the detected command is `<python> -m pytest` and pytest is not installed in that interpreter, ralph says so and exits 1 instead of failing every gate 2.
+- **Engine timeout** — a session that runs past `--engine-timeout` minutes (default 120; `RALPH_ENGINE_TIMEOUT` in seconds) is killed with its whole process tree and fails gate 0. **Ctrl+C** kills the session too, records the time spent in the appetite ledger, and exits 130 with the phase pending.
+- **A mid-run re-split keeps the logs and prompts** of finished phases (it used to wipe `.phases/`).
+- **Files the test run writes** (`.coverage`, a sqlite file) no longer count as work the agent did: a session that changed nothing and still has `- [ ]` tasks is refused even when the suite leaves files behind.
+- **No empty commits** — an already-implemented phase is marked done without a `feat:` commit.
+
 ## Appetite — an optional budget (`scripts/ralph.py`)
 
 Borrowed from Basecamp's [Shape Up](https://basecamp.com/shapeup): fix the time, let the scope vary. A plan may declare how much it is worth, and when the work outgrows that, **the developer — never the loop — decides what gives**. The budget is **optional**: with no line, or with `<!-- appetite: none -->`, everything runs exactly as before.
