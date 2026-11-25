@@ -344,6 +344,13 @@ Desde a 0.5.0, o `ralph.py` mostra onde a fase está enquanto ela roda, em vez d
 - `--progress tasks` (padrão) · `tools` (também cada edição e comando) · `off`.
 - `.phases/logs/<fase>.log` guarda as linhas de progresso e a resposta final do agente — o que a coleta de trabalho descoberto, a detecção de limite de uso e o prompt de nova tentativa leem. O stream bruto de eventos vai para `<fase>.jsonl` ao lado.
 
+Corrigido na 0.6.4:
+
+- **O ciclo de correção sabe qual é a fase.** Cada nova tentativa é uma sessão nova, então o prompt dela agora é o prompt completo da fase (convenções, protocolo de tasks, a própria fase) sob um cabeçalho com a falha real — antes levava só a saída da falha.
+- **Uma fase termina no próximo heading `## `**, como no `ralph.sh` e no contrato do `/plan`: um `## Open Questions` no fim e seus itens `- [ ]` não vazam mais para a última fase. Headings dentro de blocos de código cercados continuam parte da fase.
+- **O progresso pertence a um plano.** `.phases/.progress` mantém o formato do `ralph.sh`, mas `.phases/.progress-plan` registra de quem ele é; trocar de plano guarda o progresso à parte (`.progress@<chave>`) e o restaura na volta — "Phase 1: Setup" de um plano de feature não é mais pulada porque o plano init terminou a sua. Edições que o ralph faz no plano durante o run (cortes, re-bets, no-gos) preservam o progresso.
+- **O gate 0 lê o evento `result` da sessão**, como o `ralph.sh`: exit code 0 com resultado de erro, ou uma sessão que termina sem ele, agora reprova o gate.
+
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)
 
 Emprestado do [Shape Up](https://basecamp.com/shapeup), da Basecamp: fixe o tempo, deixe o escopo variar. Um plano pode declarar quanto vale, e quando o trabalho passa disso, **quem decide o que cede é o desenvolvedor — nunca o loop**. O orçamento é **opcional**: sem a linha, ou com `<!-- appetite: none -->`, tudo roda exatamente como antes.
@@ -414,6 +421,8 @@ scripts/
   test-ralph.sh                suite red/green do ralph com engine mock
   venv-guard.sh                hook PreToolUse: bloqueia o Python global quando há .venv
   test-venv-guard.sh           suite red/green do venv-guard.sh
+  ralph.py                     loop de fases sem git obrigatório (nativo no Windows, apetite)
+  test_ralph_py.py             suite red/green do ralph.py com claude falso
   check-init-drift.sh          guarda contra drift textual das regras
                                duplicadas nos comandos init
   check-shell.sh               bash -n + shellcheck em scripts/*.sh
@@ -428,6 +437,7 @@ scripts/test-ralph.sh        # suite do ralph.sh — binários fake `claude`/`co
 scripts/test-ralph.sh <caso> # roda um caso específico
 scripts/check-shell.sh       # bash -n em todos os scripts + shellcheck se disponível
 scripts/test-venv-guard.sh   # suite do venv-guard.sh — .venv falso, zero rede; exit 0 = verde
+python scripts/test_ralph_py.py  # suite do ralph.py — `claude` falso no PATH, zero rede, zero tokens
 scripts/check-init-drift.sh  # âncoras verbatim das regras compartilhadas dos init:*
 ```
 

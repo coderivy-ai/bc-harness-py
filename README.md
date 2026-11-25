@@ -373,6 +373,13 @@ Since 0.5.0, `ralph.py` shows where a phase is while it runs, instead of staying
 - `--progress tasks` (default) · `tools` (also every edit and command) · `off`.
 - `.phases/logs/<phase>.log` keeps the progress lines and the agent's final reply — what discovered-work collection, usage-limit detection and the retry prompt read. The raw event stream goes to `<phase>.jsonl` beside it.
 
+Fixed in 0.6.4:
+
+- **A fix cycle knows its phase.** Each retry is a fresh session, so its prompt is now the full phase prompt (conventions, task protocol, the phase itself) under a header with the real failure — it used to carry only the failure output.
+- **A phase ends at the next `## ` heading**, as in `ralph.sh` and the `/plan` contract: a trailing `## Open Questions` and its `- [ ]` items no longer leak into the last phase. Headings inside fenced code blocks stay part of the phase.
+- **Progress belongs to one plan.** `.phases/.progress` keeps `ralph.sh`'s format, but `.phases/.progress-plan` records whose it is; switching plans sets it aside (`.progress@<key>`) and restores it when you come back, so "Phase 1: Setup" in a feature plan is no longer skipped because the init plan finished its own. Edits ralph makes to the plan mid-run (cuts, re-bets, no-gos) keep the progress.
+- **Gate 0 reads the session's `result` event**, as `ralph.sh` does: exit code 0 with an error result, or a session that ends without one, now fails the gate.
+
 ## Appetite — an optional budget (`scripts/ralph.py`)
 
 Borrowed from Basecamp's [Shape Up](https://basecamp.com/shapeup): fix the time, let the scope vary. A plan may declare how much it is worth, and when the work outgrows that, **the developer — never the loop — decides what gives**. The budget is **optional**: with no line, or with `<!-- appetite: none -->`, everything runs exactly as before.
@@ -443,6 +450,8 @@ scripts/
   test-ralph.sh                red/green suite for ralph with a mock engine
   venv-guard.sh                PreToolUse hook: blocks the global Python when .venv exists
   test-venv-guard.sh           red/green suite for venv-guard.sh
+  ralph.py                     git-optional phase loop (Windows-native, appetite budget)
+  test_ralph_py.py             red/green suite for ralph.py with a fake claude
   check-init-drift.sh          guards against textual drift of the rules
                                duplicated across the init commands
   check-shell.sh               bash -n + shellcheck over scripts/*.sh
@@ -457,6 +466,7 @@ scripts/test-ralph.sh        # ralph.sh suite — fake `claude`/`codex` binaries
 scripts/test-ralph.sh <case> # run a single case
 scripts/check-shell.sh       # bash -n over all scripts + shellcheck when available
 scripts/test-venv-guard.sh   # venv-guard.sh suite — fake .venv, zero network; exit 0 = green
+python scripts/test_ralph_py.py  # ralph.py suite — fake `claude` on PATH, zero network, zero tokens
 scripts/check-init-drift.sh  # verbatim anchors for the shared init:* rules
 ```
 

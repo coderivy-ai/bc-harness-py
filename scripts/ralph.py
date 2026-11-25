@@ -20,6 +20,12 @@ written into the plan by a second session that edits only the plan and the spec
 files, never a finished phase. The item becomes [planned] only when the plan
 really changed, and the phases are re-split so the next prompt carries the task.
 
+Fixed in 0.6.4 (tests: scripts/test_ralph_py.py). A fix cycle gets the whole
+phase prompt under a header with the failure, not the failure alone. A phase ends
+at the next non-phase `## ` heading. .progress belongs to one plan
+(.progress-plan), with other plans' progress stashed as .progress@<key>. Gate 0
+reads the session's `result` event instead of trusting the exit code.
+
 Reads a phase plan (docs/project-phases.md), splits it into individual phases,
 and feeds each one to Claude Code for implementation, retrying on failure and
 committing after each success.
@@ -87,6 +93,7 @@ Prerequisites:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -103,6 +110,7 @@ LOG_DIR = PHASES_DIR / "logs"
 PROMPT_DIR = PHASES_DIR / "prompts"
 MANIFEST = PHASES_DIR / "manifest.txt"
 PROGRESS_FILE = PHASES_DIR / ".progress"
+PROGRESS_PLAN = PHASES_DIR / ".progress-plan"   # which plan .progress belongs to
 APPETITE_LEDGER = PHASES_DIR / "appetite.json"   # agent time spent, per plan and phase
 DISCOVERED_FILE = PHASES_DIR / "discovered.md"   # work reported outside its phase
 # Files that carry state across runs and must survive the re-split of .phases/.
@@ -110,6 +118,7 @@ PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE)
 BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
 ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
+ENGINE_ERROR = ""      # why the last engine run failed gate 0 ("" = it did not)
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 
 # bc-harness's contract is `## Phase N: Title`. Earlier Beer-and-Code repos used
@@ -117,6 +126,10 @@ PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | of
 # level, missing number, "Phase" translated) silently vanishes from the run,
 # which is why split_phases() fails loudly when it finds nothing.
 PHASE_HEADING = re.compile(r"^##\s+(Phase\s+\d+[^#]*?)\s*$")
+# Any other level-2 heading ends the current phase. Headings inside a fenced code
+# block (an example in the phase text) are content, not structure.
+OTHER_H2 = re.compile(r"^##(?!#)\s")
+FENCE = re.compile(r"^\s{0,3}(```+|~~~+)")
 
 # Where a phase plan lives, in the order bc-harness resolves them.
 DEFAULT_INPUTS = (
@@ -373,7 +386,10 @@ def split_phases(input_file: Path) -> list[Phase]:
     # Preserve run state across re-splits: .progress so a resumed run skips finished
     # phases, the appetite ledger so spent time is not forgotten, and the list of
     # discovered work so an undecided item is not silently dropped.
-    preserved = {p: p.read_bytes() for p in PRESERVED_STATE if p.is_file()}
+    # Also the record of which plan .progress belongs to, and the progress other
+    # plans left stashed (`.progress@<key>`), so switching plans loses nothing.
+    keep = [*PRESERVED_STATE, PROGRESS_PLAN, *PHASES_DIR.glob(".progress@*")]
+    preserved = {p: p.read_bytes() for p in keep if p.is_file()}
     if PHASES_DIR.exists():
         shutil.rmtree(PHASES_DIR)
     for d in (PHASES_DIR, LOG_DIR, PROMPT_DIR):
@@ -383,11 +399,21 @@ def split_phases(input_file: Path) -> list[Phase]:
 
     phases: list[Phase] = []
     current: Path | None = None
+    fence: str | None = None   # the ``` / ~~~ marker of the code block we are in
 
     with input_file.open(encoding="utf-8") as fh:
         for line in fh:
             line = line.rstrip("\n")
-            match = PHASE_HEADING.match(line)
+            opener = FENCE.match(line)
+            if opener and (fence is None or opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence)):
+                fence = None if fence else opener.group(1)
+            match = None if fence or opener else PHASE_HEADING.match(line)
+            if not match and not fence and not opener and OTHER_H2.match(line):
+                # Any other level-2 heading ends the phase, as in ralph.sh and the
+                # /plan contract: a trailing `## Open Questions` with `- [ ]` items
+                # would otherwise be fed to the last phase as work to do.
+                current = None
+                continue
             if match:
                 title = match.group(1).strip()
                 phase = Phase(filename=f"{slugify(title)}.md", title=title)
@@ -495,37 +521,52 @@ NO_GOS_SECTION = """
 {items}
 """
 
-RETRY_TEMPLATE = """The previous implementation attempt failed. Fix the errors.
+# A fix cycle is a FRESH session (`claude -p`, no --continue): it knows nothing
+# but this prompt. So the retry header goes on top of the full phase prompt —
+# rules, protocols and the phase itself — never in place of it. Without the
+# phase, the fix session sees only a test failure and guesses what it was for.
+RETRY_TEMPLATE = """## This is a fix cycle — a previous attempt at this phase failed
 
-Output from the failed run:
-```
+A previous session already worked on the phase below. Its work is already in the
+files on disk: continue from it, do not start over and do not undo it.
+
+What failed (checked by the orchestrator, outside that session):
+
 {output}
-```
 
-Fix the code so that the full test suite passes. Re-run the tests after each fix.
-
-Before each fix, write one standalone line so the developer can follow along:
+Fix what is needed so the whole phase is implemented and the full test suite
+passes. Re-run the tests after each fix. Before each fix, write one standalone
+line so the developer can follow along:
 RALPH-FIX: <what you are fixing>
+
+Everything below is the original phase prompt — the rules and protocols still
+apply in full.
+
+---
+
 """
+
+
+def phase_prompt(phase: Phase, input_file: Path) -> str:
+    no_gos = read_no_gos(input_file)
+    return PROMPT_TEMPLATE.format(
+        input_file=input_file.as_posix(),
+        phase_body=phase.path.read_text(encoding="utf-8"),
+        no_gos=NO_GOS_SECTION.format(items="\n".join(f"- {n}" for n in no_gos)) if no_gos else "",
+    )
 
 
 def build_prompt(phase: Phase, input_file: Path) -> Path:
     prompt_path = PROMPT_DIR / f"{phase.path.stem}.txt"
-    no_gos = read_no_gos(input_file)
-    prompt_path.write_text(
-        PROMPT_TEMPLATE.format(
-            input_file=input_file.as_posix(),
-            phase_body=phase.path.read_text(encoding="utf-8"),
-            no_gos=NO_GOS_SECTION.format(items="\n".join(f"- {n}" for n in no_gos)) if no_gos else "",
-        ),
-        encoding="utf-8",
-    )
+    prompt_path.write_text(phase_prompt(phase, input_file), encoding="utf-8")
     return prompt_path
 
 
-def build_retry_prompt(phase: Phase, output: str) -> Path:
+def build_retry_prompt(phase: Phase, input_file: Path, output: str) -> Path:
     prompt_path = PROMPT_DIR / f"{phase.path.stem}-retry.txt"
-    prompt_path.write_text(RETRY_TEMPLATE.format(output=output), encoding="utf-8")
+    prompt_path.write_text(
+        RETRY_TEMPLATE.format(output=output) + phase_prompt(phase, input_file), encoding="utf-8"
+    )
     return prompt_path
 
 
@@ -593,7 +634,21 @@ def run_engine(
     # Only the engine's own wall time counts against the appetite — never the
     # time spent sleeping through a usage limit, which happens outside this call.
     ENGINE_SECONDS += time.time() - engine_started
-    return proc.returncode == 0
+
+    # Gate 0. The exit code alone is not proof the session finished: claude -p
+    # can exit 0 after an error result (max turns, an execution error), and a
+    # session cut off mid-stream never emits its `result` event at all. Read the
+    # result event, as ralph.sh does.
+    global ENGINE_ERROR
+    if proc.returncode != 0:
+        ENGINE_ERROR = f"the engine exited with code {proc.returncode}"
+    elif not progress.saw_result:
+        ENGINE_ERROR = "the session ended without a result event (it was cut off before finishing)"
+    elif progress.error:
+        ENGINE_ERROR = f"the session ended with an error result ({progress.error})"
+    else:
+        ENGINE_ERROR = ""
+    return not ENGINE_ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -650,6 +705,8 @@ class StreamProgress:
         self.tests: set[str] = set()   # tool_use ids of running test commands
         self.edits = 0
         self.result: str | None = None
+        self.saw_result = False        # gate 0: a session that really ended emits one `result`
+        self.error: str | None = None  # its subtype when that result says is_error
         # The task in progress: (label, number or None for a fix, started_at, edits at start).
         self.current: tuple[str, int | None, float, int] | None = None
 
@@ -744,6 +801,9 @@ class StreamProgress:
                     self._tool_result(block)
         elif kind == "result":
             self.result = event.get("result") or ""
+            self.saw_result = True
+            if event.get("is_error"):
+                self.error = str(event.get("subtype") or "error")
             if event.get("is_error") or event.get("api_error_status"):
                 # Keep the raw event: the usage-limit detector matches api_error_status.
                 self.logfh.write(line + "\n")
@@ -948,6 +1008,50 @@ def pending_tasks(phase: Phase) -> int:
 def mark_done(phase: Phase) -> None:
     with PROGRESS_FILE.open("a", encoding="utf-8") as fh:
         fh.write(phase.filename + "\n")
+
+
+# .progress lists finished phase FILE NAMES, one per line — the format ralph.sh
+# reads too, so it stays as is. A file name is only unique inside one plan,
+# though: "Phase 1: Setup" in the init plan and in a feature's PHASES.md both
+# become phase-01-setup.md. So .progress always belongs to exactly one plan,
+# named in .progress-plan; switching plans stashes it as `.progress@<key>` and
+# brings back the new plan's own stash. The key is the plan's PATH, not its
+# hash: ralph itself edits the plan mid-run (cut tasks, re-bets, no-gos), and
+# that must not throw away the plan's progress.
+def plan_key(input_file: Path) -> str:
+    try:
+        return Path(os.path.relpath(input_file.resolve(), Path.cwd().resolve())).as_posix()
+    except ValueError:   # another drive on Windows
+        return input_file.resolve().as_posix()
+
+
+def _progress_stash(key: str) -> Path:
+    return PHASES_DIR / f".progress@{hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]}"
+
+
+def select_progress(input_file: Path) -> None:
+    """Make .progress the progress of `input_file`'s plan."""
+    key = plan_key(input_file)
+    owner = PROGRESS_PLAN.read_text(encoding="utf-8").strip() if PROGRESS_PLAN.is_file() else None
+    if owner == key:
+        return
+    has_progress = PROGRESS_FILE.is_file() and PROGRESS_FILE.read_text(encoding="utf-8").strip()
+    if owner is None:
+        if has_progress:
+            warn(f"{PROGRESS_FILE} has no record of which plan its phases belong to")
+            warn(f"(written before 0.6.4, or by ralph.sh) — assuming {key}.")
+            warn(f"If that is wrong, delete {PROGRESS_FILE} and re-run.")
+    else:
+        if has_progress:
+            PROGRESS_FILE.replace(_progress_stash(owner))
+            log(f"Progress of {owner} set aside — it comes back when that plan runs again")
+        elif PROGRESS_FILE.is_file():
+            PROGRESS_FILE.unlink()
+        stash = _progress_stash(key)
+        if stash.is_file():
+            stash.replace(PROGRESS_FILE)
+            log(f"Progress of {key} restored")
+    PROGRESS_PLAN.write_text(key + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -1522,14 +1626,14 @@ def run_phase(
         if gave_up_on_limit:
             break
         if not engine_ok:
-            fail("  gate 0 FAILED — the engine returned an error")
-            cause = "The engine exited with an error."
+            fail(f"  gate 0 FAILED — {ENGINE_ERROR or 'the engine returned an error'}")
+            cause = f"The previous session did not finish: {ENGINE_ERROR or 'the engine returned an error'}."
             if log_path.is_file():
                 cause += "\n\n" + "\n".join(
                     log_path.read_text(encoding="utf-8").splitlines()[-30:]
                 )
             if attempt <= MAX_RETRIES:
-                prompt_path = build_retry_prompt(phase, cause)
+                prompt_path = build_retry_prompt(phase, input_file, cause)
             continue
 
         if dry_run:
@@ -1578,7 +1682,7 @@ def run_phase(
                     "\n\nNote: your session wrote no files at all. If you believed this "
                     "phase was already implemented, that belief is wrong — the suite is red."
                 )
-            prompt_path = build_retry_prompt(phase, cause)
+            prompt_path = build_retry_prompt(phase, input_file, cause)
 
     duration = int(time.time() - started)
 
@@ -1685,6 +1789,7 @@ def main() -> int:
             log("re-check before each phase and switch on as soon as one exists.")
             log("Pass --test-cmd '<cmd>' to pin it explicitly.")
     all_phases = split_phases(input_file)
+    select_progress(input_file)
     phases = all_phases
 
     sync_no_gos(input_file)
