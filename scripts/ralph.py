@@ -32,6 +32,20 @@ session past --engine-timeout (default 120 min) is killed with its process tree;
 Ctrl+C kills it too and exits 130. A mid-run re-split keeps logs and prompts.
 Files the test run writes don't count as the agent's work. No empty commits.
 
+Fixed in 0.7.1. With git, /.phases/ is registered in .git/info/exclude (never the
+project's .gitignore), so the per-phase `git add -A` no longer commits ralph's own
+working files; a .phases/ that an earlier run already committed is reported.
+
+Fixed in 0.7.2. Gate 3 remembers failures: a phase that failed in an earlier run
+(.phases/.failed) is verified on its next run even when --verify auto would skip a
+clean first attempt; the record is cleared once it passes. Discovered work records its
+plan (`· plan <path>` in discovered.md): only that plan's no-gos are copied into it, and
+only its open items (plus ones from before 0.7.2) are asked about.
+
+Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier is told)
+shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
+186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
+
 Reads a phase plan (docs/project-phases.md), splits it into individual phases,
 and feeds each one to Claude Code for implementation, retrying on failure and
 committing after each success.
@@ -135,7 +149,10 @@ PROGRESS_PLAN = PHASES_DIR / ".progress-plan"   # which plan .progress belongs t
 APPETITE_LEDGER = PHASES_DIR / "appetite.json"   # agent time spent, per plan and phase
 DISCOVERED_FILE = PHASES_DIR / "discovered.md"   # work reported outside its phase
 # Files that carry state across runs and must survive the re-split of .phases/.
-PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE)
+# Phases that failed in an earlier run, as `<plan>|<phase file>` lines: gate 3 in auto mode
+# verifies them on their next run even when the first attempt looks clean (0.7.2).
+FAILED_FILE = PHASES_DIR / ".failed"
+PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE)
 BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
 ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
@@ -417,6 +434,35 @@ def slugify(title: str) -> str:
     return slug
 
 
+def exclude_phases_dir() -> None:
+    """Keep .phases/ out of every per-phase commit, as ralph.sh does.
+
+    git_commit() stages with `git add -A`, so without this every phase commit
+    would carry ralph's own working files — split phases, prompts, logs. The
+    entry goes in the repository's local exclude file, never in the project's
+    .gitignore. `--git-path` resolves it correctly inside a git worktree too.
+    """
+    found = subprocess.run(["git", "rev-parse", "--git-path", "info/exclude"],
+                           capture_output=True, text=True)
+    if found.returncode != 0 or not found.stdout.strip():
+        warn("could not locate .git/info/exclude — add .phases/ to .gitignore yourself")
+        return
+    exclude = Path(found.stdout.strip())
+    lines = exclude.read_text(encoding="utf-8", errors="replace").splitlines() if exclude.is_file() else []
+    if "/.phases/" not in lines:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as fh:
+            if lines and not exclude.read_bytes().endswith(b"\n"):
+                fh.write("\n")
+            fh.write("/.phases/\n")
+        log("Registered /.phases/ in .git/info/exclude (the project's .gitignore is untouched)")
+    # An exclude cannot untrack files that an earlier run already committed.
+    tracked = subprocess.run(["git", "ls-files", "--", ".phases"], capture_output=True, text=True).stdout
+    if tracked.strip():
+        warn(".phases/ is already tracked by git, so phase commits will keep updating it.")
+        warn("Untrack it once (the files stay on disk): git rm -r --cached .phases")
+
+
 def preflight(engine: str, input_file: Path, dry_run: bool, no_git: bool) -> bool:
     """Validate the environment. Returns whether git commits will be made."""
     if not input_file.is_file():
@@ -441,6 +487,7 @@ def preflight(engine: str, input_file: Path, dry_run: bool, no_git: bool) -> boo
         warn("Not a git repository — running without commits")
     else:
         use_git = True
+        exclude_phases_dir()
 
     if not use_git and not dry_run:
         warn("Nothing will be committed, so there is no automatic undo for a bad phase.")
@@ -829,9 +876,34 @@ def _clean_title(raw: str) -> str:
     title = re.sub(r"\*\*(?:Task|Tarefa)\s*:?\*\*\s*:?\s*", "", raw, flags=re.IGNORECASE)
     title = title.replace("**", "").replace("`", "").strip()
     return title if len(title) <= 80 else title[:77].rstrip() + "..."
-_TEST_SUMMARY = re.compile(
-    r"\b\d+ (?:passed|failed|errors?|skipped)\b(?:[^\n]*?\bin [\d.]+s)?", re.IGNORECASE
+_TEST_COUNT = re.compile(
+    r"\b(\d+) (passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b", re.IGNORECASE
 )
+_TEST_TIME = re.compile(r"\bin (\d+(?:\.\d+)?)\s?s\b")
+
+
+def summarize_tests(text: str) -> tuple[str, bool]:
+    """The runner's summary in `text` and whether anything failed: ("54 passed in 9.8s", False).
+
+    Test-run output often mentions counts in prose too ("the 3 skipped are guards"), so the
+    last count found is not the summary. The summary is the line that carries a duration
+    (pytest's `... in 9.87s`), the later one on a tie; without any, the line with the most
+    counts. Only a failed/error count above 0 is a failure: "0 failed" is green.
+    """
+    best: tuple[tuple[bool, int], str, bool] | None = None
+    for line in text.splitlines():
+        counts = _TEST_COUNT.findall(line)
+        if not counts:
+            continue
+        timed = _TEST_TIME.search(line)
+        rank = (bool(timed), len(counts))
+        if best is None or rank >= best[0]:
+            summary = ", ".join(f"{n} {kind}" for n, kind in counts)
+            if timed:
+                summary += f" in {timed.group(1)}s"
+            failed = any(int(n) > 0 and kind.lower().startswith(("failed", "error")) for n, kind in counts)
+            best = (rank, summary, failed)
+    return (best[1], best[2]) if best else ("finished", False)
 _EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 _SHELL_TOOLS = {"Bash", "PowerShell"}
 _AGENT_TOOLS = {"Task", "Agent"}
@@ -997,9 +1069,7 @@ class StreamProgress:
         self.tests.discard(tool_id)
         if self.level == "off":
             return
-        found = _TEST_SUMMARY.findall(_block_text(block.get("content")))
-        summary = found[-1] if found else "finished"
-        bad = re.search(r"failed|error", summary, re.IGNORECASE)
+        summary, bad = summarize_tests(_block_text(block.get("content")))
         self._emit(f"  tests: {summary}", C.RED if bad else C.GREEN)
 
     @staticmethod
@@ -1169,6 +1239,33 @@ def pending_tasks(phase: Phase) -> int:
     return len(_PENDING_TASK.findall(phase.path.read_text(encoding="utf-8", errors="replace")))
 
 
+def _failed_entry(input_file: Path, phase: Phase) -> str:
+    return f"{plan_key(input_file)}|{phase.filename}"
+
+
+def _failed_entries() -> list[str]:
+    return FAILED_FILE.read_text(encoding="utf-8").splitlines() if FAILED_FILE.is_file() else []
+
+
+def failed_before(input_file: Path, phase: Phase) -> bool:
+    """Did this phase fail in an earlier run? (gate 3 then verifies it even in auto mode)"""
+    return _failed_entry(input_file, phase) in _failed_entries()
+
+
+def remember_failure(input_file: Path, phase: Phase) -> None:
+    if not failed_before(input_file, phase):
+        PHASES_DIR.mkdir(parents=True, exist_ok=True)
+        with FAILED_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(_failed_entry(input_file, phase) + "\n")
+
+
+def forget_failure(input_file: Path, phase: Phase) -> None:
+    entry = _failed_entry(input_file, phase)
+    kept = [e for e in _failed_entries() if e != entry]
+    if FAILED_FILE.is_file():
+        FAILED_FILE.write_text("".join(e + "\n" for e in kept), encoding="utf-8")
+
+
 def mark_done(phase: Phase) -> None:
     with PROGRESS_FILE.open("a", encoding="utf-8") as fh:
         fh.write(phase.filename + "\n")
@@ -1230,7 +1327,12 @@ _KV = re.compile(r'([A-Za-z-]+)=(?:"([^"]*)"|(\S+))')
 _TASK = re.compile(r"^\s*[-*]\s+\[([ xX-])\]")
 _PENDING_LINE = re.compile(r"^(\s*[-*]\s+)\[ \]")
 _DISCOVERED_MARK = re.compile(r"^\s*\**RALPH-DISCOVERED\**\s*:\s*(.+?)\s*$", re.MULTILINE)
-_DISCOVERED_ITEM = re.compile(r"^- \[(open|no-go|planned)\] (.+?) — found in (.+?) on (\S+)\s*$")
+# Each item records the plan it was found in (`· plan <path>`, since 0.7.2), so one plan's
+# no-gos and open items never leak into another plan sharing .phases/. Items written before
+# that carry no plan: they are still asked about, but no longer copied into any plan.
+_DISCOVERED_ITEM = re.compile(
+    r"^- \[(open|no-go|planned)\] (.+?) — found in (.+?)(?: · plan (\S+))? on (\S+)\s*$"
+)
 
 
 @dataclass
@@ -1517,7 +1619,8 @@ def _load_discovered() -> list[list[str]]:
     for line in DISCOVERED_FILE.read_text(encoding="utf-8").splitlines():
         match = _DISCOVERED_ITEM.match(line)
         if match:
-            items.append(list(match.groups()))
+            status, text, where, plan, day = match.groups()
+            items.append([status, text, where, day, plan or ""])
     return items
 
 
@@ -1528,22 +1631,25 @@ def _save_discovered(items: list[list[str]]) -> None:
         "[no-go] excluded on purpose.\n"
         "ralph stops while any item is [open]. Change the status here, or answer at the prompt.\n\n"
     )
-    body = "".join(f"- [{s}] {text} — found in {where} on {day}\n" for s, text, where, day in items)
+    body = "".join(
+        f"- [{s}] {text} — found in {where}{f' · plan {plan}' if plan else ''} on {day}\n"
+        for s, text, where, day, plan in items
+    )
     PHASES_DIR.mkdir(parents=True, exist_ok=True)
     DISCOVERED_FILE.write_text(header + body, encoding="utf-8")
 
 
-def collect_discovered(phase: Phase, log_path: Path) -> int:
-    """Record the session's RALPH-DISCOVERED lines; returns how many were new."""
+def collect_discovered(phase: Phase, log_path: Path, input_file: Path) -> int:
+    """Record the session's RALPH-DISCOVERED lines, with their plan; returns how many were new."""
     if not log_path.is_file():
         return 0
     items = _load_discovered()
     # A [c]hoose decision appends " → planned: ..." / " → no-go: ..."; compare the original text.
-    known = {text.split(" → ")[0].lower() for _, text, _, _ in items}
+    known = {item[1].split(" → ")[0].lower() for item in items}
     new = 0
     for text in _DISCOVERED_MARK.findall(log_path.read_text(encoding="utf-8", errors="replace")):
         if text.lower() not in known:
-            items.append(["open", text, phase.title, f"{datetime.now():%Y-%m-%d}"])
+            items.append(["open", text, phase.title, f"{datetime.now():%Y-%m-%d}", plan_key(input_file)])
             known.add(text.lower())
             new += 1
     if new:
@@ -1552,10 +1658,15 @@ def collect_discovered(phase: Phase, log_path: Path) -> int:
 
 
 def sync_no_gos(input_file: Path) -> None:
-    """Every [no-go] in discovered.md becomes a no-go line in the plan (so prompts carry it)."""
+    """Every [no-go] this plan recorded becomes a no-go line in it (so its prompts carry it).
+
+    Only this plan's items: another plan's no-gos are not this plan's decisions, and items
+    from before 0.7.2 (no plan recorded) are already in the plans that ran when they were made.
+    """
     present = {n.lower() for n in read_no_gos(input_file)}
-    for status, text, _, _ in _load_discovered():
-        if status == "no-go" and text.lower() not in present:
+    key = plan_key(input_file)
+    for status, text, _, _, plan in _load_discovered():
+        if status == "no-go" and plan == key and text.lower() not in present:
             _insert_meta(input_file, f"<!-- no-go: {text} -->")
             present.add(text.lower())
 
@@ -1588,7 +1699,8 @@ Write nothing else after the options.
 
 APPLY_TEMPLATE = """Update the phase plan so that it covers the decision below. Edit ONLY
 {input_file} and, if the decision is a ruling the spec needs, the specification
-files next to it (project-description, user-stories, database-schema). Never edit
+files next to it (SPEC.md for a feature plan; project-description, user-stories,
+database-schema for the init plan). Never edit
 application code, tests, or files under .phases/.
 
 ## Discovered item
@@ -1607,8 +1719,41 @@ application code, tests, or files under .phases/.
 - Write it as a `- [ ] **Task:**` item in the same style as its neighbours, with its
   acceptance criteria, named tests and a **Traces:** line.
 - Keep every `## Phase N: Title` heading exactly as it is.
+- If no pending phase fits, add a new `## Phase N: Title` after the last one.
+- Never add, change or remove the `<!-- appetite: ... -->`, `<!-- appetite-override: ... -->`
+  or `<!-- no-go: ... -->` lines. The budget belongs to the developer: if the new work
+  does not fit it, ralph asks them at its appetite check.
 - When done, reply with one line: RALPH-APPLIED: <phase> — <task title>
 """
+
+
+def restore_meta_lines(input_file: Path, before: bytes) -> bool:
+    """Put back the appetite / appetite-override / no-go lines a plan edit changed.
+
+    Those lines are the developer's budget and decisions; a plan-editing session must not
+    re-bet on its own. Each original line goes back after the same number of ordinary
+    lines it followed. Returns True when anything had to be restored.
+    """
+    old_lines = before.decode("utf-8", errors="replace").replace("\r\n", "\n").split("\n")
+    new_lines, newline = _read_lines(input_file)
+    if [l for l in old_lines if _META.match(l)] == [l for l in new_lines if _META.match(l)]:
+        return False
+    anchored: dict[int, list[str]] = {}   # count of ordinary lines before it -> meta lines
+    ordinary = 0
+    for line in old_lines:
+        if _META.match(line):
+            anchored.setdefault(ordinary, []).append(line)
+        else:
+            ordinary += 1
+    body = [l for l in new_lines if not _META.match(l)]
+    merged: list[str] = []
+    for i, line in enumerate(body):
+        merged.extend(anchored.pop(i, []))
+        merged.append(line)
+    for rest in anchored.values():   # anchors past the new end of the file
+        merged.extend(rest)
+    _write_lines(input_file, merged, newline)
+    return True
 
 _OPTION_LINE = re.compile(r"^\s*\**RALPH-OPTION\**\s*:\s*(plan|no-go)\s*\|\s*(.+?)\s*\|\s*(.+?)\s*$", re.I | re.M)
 
@@ -1653,7 +1798,7 @@ def choose_solution(item: list[str], input_file: Path) -> bool:
     Returns True when the plan file changed. The item's status is updated in place:
     `planned` only once the plan really changed, `no-go` for a no-go option.
     """
-    _, text, where, _ = item
+    text, where = item[1], item[2]
     done, pending = _phase_split_by_status()
     fmt = {
         "item": text, "where": where, "input_file": input_file.as_posix(),
@@ -1695,6 +1840,9 @@ def choose_solution(item: list[str], input_file: Path) -> bool:
     before = input_file.read_bytes()
     log("  updating the plan (Claude edits only the plan and spec files)...")
     reply = _run_claude_text(APPLY_TEMPLATE.format(decision=f"{summary}\n{details}", **fmt), read_only=False)
+    if restore_meta_lines(input_file, before):
+        warn("  the plan edit changed the appetite or no-go lines — restored them; a new budget")
+        warn("  is yours to set (re-bet at the appetite check)")
     if input_file.read_bytes() == before:
         warn("  the plan did not change — the item stays open")
         return False
@@ -1708,13 +1856,17 @@ def choose_solution(item: list[str], input_file: Path) -> bool:
 def decide_discovered(input_file: Path, mode: str) -> str:
     """Returns 'continue', 'recheck' (the plan changed) or 'stop'. Open items always need a decision."""
     items = _load_discovered()
-    open_items = [item for item in items if item[0] == "open"]
+    key = plan_key(input_file)
+    # this plan's items, and undecided ones from before plans were recorded; the rest are
+    # another plan's to decide, and are saved back untouched
+    mine = [item for item in items if item[4] in (key, "")]
+    open_items = [item for item in mine if item[0] == "open"]
     if not open_items:
         return "continue"
     print()
     warn("━" * 51)
     warn(f"  DISCOVERED WORK: {len(open_items)} item(s) outside the plan need a decision")
-    for _, text, where, _ in open_items:
+    for _, text, where, _, _ in open_items:
         warn(f"  - {text}  ({where})")
     warn("━" * 51)
     if mode == "ignore":
@@ -1745,7 +1897,7 @@ def decide_discovered(input_file: Path, mode: str) -> str:
         return decide_discovered(input_file, "stop")
     _save_discovered(items)
     sync_no_gos(input_file)
-    if any(item[0] == "open" for item in items):
+    if any(item[0] == "open" for item in mine):
         log("  items left open — stopping so they can be planned first")
         return "stop"
     return "recheck" if plan_changed else "continue"
@@ -1836,18 +1988,24 @@ def build_verify_prompt(phase: Phase, titles: list[str], gate2: str, attempt: in
 
 def gate3(
     phase: Phase, attempt: int, wrote_code: bool, gate2_ran: bool, gate2: str,
-    input_file: Path, engine: str,
+    input_file: Path, engine: str, failed_earlier: bool = False,
 ) -> tuple[bool, str, bool]:
     """Gate 3. Returns (passed, cause for the fix cycle, gave_up_on_a_usage_limit)."""
     if VERIFY_MODE == "off":
         log("  gate 3 skipped (--no-verify)")
         return True, "", False
     if VERIFY_MODE == "auto" and attempt == 1 and wrote_code and gate2_ran:
-        # The one case gates 0-2 already cover well: a first attempt that wrote
-        # code and turned a real suite green. Anything else is checked.
-        log("  gate 3 skipped — the first attempt wrote code and the suite is green "
-            "(--verify always checks it anyway)")
-        return True, "", False
+        if failed_earlier:
+            # A clean-looking attempt is not enough for a phase that already failed:
+            # the earlier failure is exactly what gates 0-2 could not see.
+            log("  gate 3 runs — this phase failed in an earlier run, so a clean first attempt "
+                "is checked too")
+        else:
+            # The one case gates 0-2 already cover well: a first attempt that wrote
+            # code and turned a real suite green. Anything else is checked.
+            log("  gate 3 skipped — the first attempt wrote code and the suite is green "
+                "(--verify always checks it anyway)")
+            return True, "", False
     titles = verify_titles(phase.path.read_text(encoding="utf-8", errors="replace"))
     if not titles:
         warn("  gate 3 skipped — the phase lists no `- [ ]` or `- [x]` task to verify")
@@ -1940,6 +2098,7 @@ def run_phase(
     gave_up_on_limit = False
     suite_paths: set[str] = set()     # files the test runs wrote, not the agent
     agent_changed: set[str] = set()   # files the agent's sessions changed
+    failed_earlier = failed_before(input_file, phase)
 
     for attempt in range(1, MAX_RETRIES + 2):
         if attempt > 1:
@@ -1959,7 +2118,7 @@ def run_phase(
         if not dry_run:
             # Every attempt counts, fix cycles included — that is what was spent.
             record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
-            collect_discovered(phase, log_path)
+            collect_discovered(phase, log_path, input_file)
         if gave_up_on_limit:
             break
         if not engine_ok:
@@ -2027,12 +2186,12 @@ def run_phase(
                     prompt_path = build_retry_prompt(phase, input_file, cause)
                 continue
             success("  gate 2 PASSED — suite is green")
-            summary = _TEST_SUMMARY.findall(tail)
-            gate2 = f"green — `{' '.join(test_cmd)}` passed" + (f" ({summary[-1]})" if summary else "")
+            summary, _ = summarize_tests(tail)
+            gate2 = f"green — `{' '.join(test_cmd)}` passed" + (f" ({summary})" if summary != "finished" else "")
 
         # Gate 3 — an independent verifier reads the code, task by task.
         passed3, cause, gave_up_on_limit = gate3(
-            phase, attempt, wrote_code, test_cmd is not None, gate2, input_file, engine
+            phase, attempt, wrote_code, test_cmd is not None, gate2, input_file, engine, failed_earlier
         )
         if gave_up_on_limit:
             break
@@ -2062,6 +2221,7 @@ def run_phase(
                     print(f"    | {line}")
             log("  if it asked a question, answer it in the spec or CLAUDE.md and re-run the phase;")
             log("  if the tasks really are implemented, mark them [x] in the plan and re-run")
+            remember_failure(input_file, phase)
             return False
 
     if ok:
@@ -2074,12 +2234,15 @@ def run_phase(
         if use_git:
             git_commit(phase.title)
         mark_done(phase)
+        forget_failure(input_file, phase)
         return True
 
     if gave_up_on_limit:
         fail(f"{phase.title} — STOPPED by the usage limit ({format_duration(duration)}); re-run it later")
     else:
         fail(f"{phase.title} — FAILED after {MAX_RETRIES + 1} attempts ({format_duration(duration)})")
+        if not dry_run:
+            remember_failure(input_file, phase)
     fail(f"Log: {log_path}")
     # A failed phase usually still leaves partial edits behind — say what they
     # were, since without git there is nothing else to tell you.
@@ -2295,6 +2458,7 @@ def main() -> int:
             budget_stopped = True
         elif discovered == "recheck":
             all_phases = split_phases(input_file, keep_logs=True)
+            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
 
     total_duration = int(time.time() - start)
 
@@ -2324,7 +2488,12 @@ def main() -> int:
     print()
     log(f"Total duration: {format_duration(total_duration)}")
     if appetite.declared:
-        print_budget_report(budget_status(input_file, all_phases, appetite), appetite)
+        final_status = budget_status(input_file, all_phases, appetite)
+        print_budget_report(final_status, appetite)
+        if final_status.reasons and not budget_stopped and final_status.pending:
+            for reason in final_status.reasons:
+                warn(f"  over the appetite: {reason}")
+            warn("  the next run stops at the appetite check: cut scope, no-go, or re-bet there")
     if budget_stopped:
         print()
         warn("Stopped at the appetite check — nothing more runs until you decide (exit code 3).")

@@ -37,6 +37,19 @@ Transversal a tudo: **`/ai-context`** mantém a árvore de contexto (`AGENTS.md`
 
 Entre o planejamento e a execução: **`/prepare`** monta a metade do harness que é específica do projeto — ambiente, escopo de testes, test-runner, hook de formatação, bloco de convenções `<bc-harness-env>` — e faz o dry run do plano, para que os gates do ralph sejam confiáveis desde a fase 1.
 
+### Duas janelas: o CLI constrói, o Claude Desktop acompanha
+
+O harness roda no terminal: os comandos de barra no Claude Code (o CLI), e o ralph no seu próprio terminal. Ao lado deles, mantenha **uma sessão do Claude Desktop** (a aba Code) aberta na pasta do projeto durante toda a mudança. Ela nunca roda o harness; ela lê, explica e redige. A janela extra vale a pena por dois motivos. Ela fica aberta em todas as fases, então conhece a mudança inteira, enquanto cada sessão do ralph começa do zero. E ela não escreveu o código, então confere o trabalho sem aceitar o relatório do agente como verdade.
+
+| Quando | Peça ao Claude Desktop | Depois, no terminal |
+|---|---|---|
+| Antes de `/init` ou `/plan` | *Leia o código e redija uma descrição de \<minha mudança\> para o /plan: o que muda, critérios de aceite que eu consiga conferir, o que fica de fora, um apetite pequeno.* | Cole o texto em `/plan "…"` ou na entrevista do `/init` |
+| Quando `/init`, `/plan` ou `/prepare` faz uma pergunta | Cole a pergunta: *o que cada resposta significa para o plano?* | Responda |
+| Depois de cada execução `--step` do ralph | Salve a saída do terminal num arquivo e peça: *confira este log contra o plano e o diff — a fase fez o que devia, os números batem, há algo a corrigir antes?* | Rode a próxima fase, ou corrija antes |
+| Numa parada `APPETITE` ou `DISCOVERED WORK` | *o ralph parou aqui — quais são as minhas opções, e qual você recomenda?* | Responda ao prompt do ralph |
+
+Enquanto o ralph roda, peça à sessão do Desktop apenas que **leia**: dois agentes editando a mesma pasta ao mesmo tempo sobrescrevem o trabalho um do outro. Deixe que ela edite arquivos ou faça commit só entre as fases, e só quando você pedir. Salve a saída do terminal em vez de depender de `.phases/logs/`. Os veredictos dos gates, a lista de arquivos e o relatório final aparecem só no terminal. O tutorial (`docs/meta-harness-Tutorial.docx`, capítulo 3) cobre essa rotina em mais detalhes.
+
 ## Instalação
 
 Esta pasta é ao mesmo tempo um plugin de Claude Code (`.claude-plugin/plugin.json`, nome `bc-harness-py`) e o seu próprio marketplace (`.claude-plugin/marketplace.json`, nome `beer-and-code`). Instale uma vez por máquina, a partir de uma cópia local desta pasta:
@@ -369,6 +382,17 @@ Gate 3 no `ralph.py` (desde a 0.7.0) — uma sessão verificadora independente l
 | `--verify-model` | modelo do verificador, padrão `sonnet` (`RALPH_VERIFY_MODEL`) |
 | `--verify-access shell` (padrão) | Read, Glob, Grep e um Bash/PowerShell pré-aprovado para checagens rápidas como um teste — sem pedidos de permissão; instruído, não impedido, a não alterar nada (`RALPH_VERIFY_ACCESS`) |
 | `--verify-access read-only` | a sessão só tem Read, Glob e Grep — não consegue alterar nada |
+
+Corrigido na 0.7.1: com git, o `ralph.py` registra `/.phases/` em `.git/info/exclude` (como o `ralph.sh`, sem tocar no `.gitignore` do projeto), então os commits por fase não incluem mais os arquivos de trabalho dele; um `.phases/` já commitado por um run anterior é avisado, com o `git rm -r --cached .phases` que o tira do controle.
+
+Corrigido na 0.7.2:
+
+- **O gate 3 lembra de falhas.** Uma fase que falhou num run anterior fica registrada em `.phases/.failed`; no run seguinte o verificador a confere mesmo quando o `--verify auto` pularia uma primeira tentativa limpa (o caso de uma fase que primeiro parou por um passo manual e depois foi implementada). O registro é apagado quando a fase passa.
+- **O trabalho descoberto fica com o seu plano.** Cada item em `.phases/discovered.md` registra o plano (`· plan <caminho>`). Só os no-gos daquele plano são copiados para ele, e só os itens abertos dele são perguntados; os itens de outro plano ficam intactos. Itens anteriores à 0.7.2 não têm plano: continuam sendo perguntados enquanto abertos, mas não são mais copiados para nenhum plano.
+
+Corrigido na 0.7.3: a linha de progresso de uma execução de testes, e o resultado do gate 2 informado ao verificador, agora mostram o resumo real do runner — a linha com a duração, como `1247 passed, 3 skipped in 186.6s` — em vez da última contagem citada em qualquer ponto da saída (uma frase do agente sobre "os 3 skipped" ganhava). Só uma contagem de failed ou error acima de 0 deixa a linha vermelha.
+
+Corrigido na 0.7.4: quando o [c]hoose escreve uma solução no plano, a sessão que edita não pode mais mexer nas linhas `<!-- appetite -->`, `<!-- appetite-override -->` ou `<!-- no-go -->`. Se mexer mesmo assim (por exemplo, subir `phases=4` para `phases=5` depois de criar uma fase), o ralph devolve as linhas originais e avisa, de modo que um re-bet é sempre seu e fica registrado com o motivo. O relatório final agora relê o orçamento depois de uma mudança no plano e, quando o plano passa dele, avisa que a próxima execução para no appetite check.
 
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 

@@ -488,6 +488,40 @@ class Commits(RalphCase):
         self.assertEqual(self.git("rev-list", "--count", "HEAD"), "1", self.show(proc))
         self.assertEqual(self.progress(), ["phase-01-setup.md"])
 
+    def test_phases_folder_is_never_committed(self) -> None:
+        # No .gitignore at all: ralph itself must keep its working folder out of git,
+        # without touching the project's own .gitignore.
+        self.write("PLAN.md", ONE_PHASE)
+        self.need("a.txt")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], git=True)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2", self.show(proc))
+        tracked = self.git("ls-files").splitlines()
+        self.assertIn("a.txt", tracked)
+        self.assertFalse([f for f in tracked if f.startswith(".phases/")], tracked)
+        self.assertFalse((self.proj / ".gitignore").exists())
+        exclude = self.proj / self.git("rev-parse", "--git-path", "info/exclude")
+        self.assertIn("/.phases/", exclude.read_text(encoding="utf-8").splitlines())
+
+    def test_exclude_is_written_once(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.run_ralph("PLAN.md", [OK], "--dry-run", git=True)
+        self.run_ralph("PLAN.md", [OK], "--dry-run", git=True)
+        exclude = self.proj / self.git("rev-parse", "--git-path", "info/exclude")
+        self.assertEqual(exclude.read_text(encoding="utf-8").splitlines().count("/.phases/"), 1)
+
+    def test_already_tracked_phases_folder_is_reported(self) -> None:
+        self.write("PLAN.md", ONE_PHASE)
+        self.write(".phases/old.log", "from an earlier run")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        proc = self.run_ralph("PLAN.md", [OK], "--dry-run", git=True)
+        self.assertIn("git rm -r --cached .phases", proc.stdout, self.show(proc))
+
     def test_phase_with_work_is_committed(self) -> None:
         self.write("PLAN.md", ONE_PHASE)
         self.write(".gitignore", ".phases/\n")
@@ -668,6 +702,208 @@ class Verifier(RalphCase):
         args = json.loads((self.state / "impl-args-1.json").read_text())
         self.assertIn("--dangerously-skip-permissions", args)
         self.assertNotIn("--tools", args)
+
+
+class VerifierRemembersFailures(RalphCase):
+    """0.7.2: a phase that failed in an earlier run is verified on its next run, even in auto."""
+
+    def test_phase_that_failed_before_is_verified_next_run(self) -> None:
+        self.write("PLAN.md", TWO_TASKS)
+        self.need()   # as in the real case: the suite stays green, only the verifier sees the gap
+        incomplete = verdict("TASK 1: INCOMPLETE — missing", "TASK 2: INCOMPLETE — missing")
+        verify = [incomplete, incomplete, incomplete, verdict("TASK 1: DONE", "TASK 2: DONE")]
+        # run 1: the session writes nothing (a manual step is missing) — the verifier fails it 3 times
+        first = self.run_ralph("PLAN.md", [{}, {}, {}, {"write": {"a.txt": "a", "b.txt": "b"}}], verify=verify)
+        self.assertEqual(first.returncode, 1, self.show(first))
+        self.assertEqual(self.verify_runs(), 3, self.show(first))
+        # run 2: a clean first attempt — auto would skip G3, but this phase failed before
+        second = self.run_ralph("PLAN.md", [{}, {}, {}, {"write": {"a.txt": "a", "b.txt": "b"}}], verify=verify)
+        self.assertEqual(second.returncode, 0, self.show(second))
+        self.assertEqual(self.verify_runs(), 4, self.show(second))
+        self.assertRegex(second.stdout, r"(?i)failed in an earlier run", self.show(second))
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+
+    def test_record_is_cleared_once_the_phase_passes(self) -> None:
+        self.test_phase_that_failed_before_is_verified_next_run()
+        failed = self.proj / ".phases" / ".failed"
+        self.assertFalse(failed.exists() and failed.read_text(encoding="utf-8").strip(), "record not cleared")
+
+    def verify_runs(self) -> int:
+        c = self.state / "verify-count"
+        return int(c.read_text()) if c.exists() else 0
+
+
+def reply(*lines: str) -> dict:
+    """A session's final `result` event whose reply is these lines."""
+    return {"subtype": "success", "is_error": False, "result": "\n".join(lines)}
+
+
+class DiscoveredPerPlan(RalphCase):
+    """0.7.2: work discovered in one plan never leaks into another plan's no-gos or decisions."""
+
+    def discovered(self) -> str:
+        return (self.proj / ".phases" / "discovered.md").read_text(encoding="utf-8")
+
+    def seed(self, *lines: str) -> None:
+        (self.proj / ".phases").mkdir(exist_ok=True)
+        (self.proj / ".phases" / "discovered.md").write_text(
+            "# Work discovered outside its phase\n\n" + "".join(line + "\n" for line in lines), encoding="utf-8")
+
+    def test_new_items_record_their_plan(self) -> None:
+        self.write("A.md", ONE_PHASE)
+        self.need()
+        self.run_ralph("A.md", [{"write": {"a.txt": "a"},
+                                 "result": reply("done", "RALPH-DISCOVERED: the API lacks /health")}])
+        self.assertIn("the API lacks /health", self.discovered())
+        self.assertRegex(self.discovered(), r"the API lacks /health — found in Phase 1: Setup · plan A\.md on ")
+
+    def test_only_the_plans_own_no_gos_are_copied_into_it(self) -> None:
+        self.seed("- [no-go] legacy item without a plan — found in Phase 9: Old on 2026-11-01",
+                  "- [no-go] belongs to plan A — found in Phase 1: Setup · plan A.md on 2026-11-02",
+                  "- [no-go] belongs to plan B — found in Phase 1: Setup · plan B.md on 2026-11-03")
+        self.write("B.md", ONE_PHASE)
+        proc = self.run_ralph("B.md", [OK], "--dry-run")
+        text = (self.proj / "B.md").read_text(encoding="utf-8")
+        self.assertIn("<!-- no-go: belongs to plan B -->", text, self.show(proc))
+        self.assertNotIn("belongs to plan A", text)
+        self.assertNotIn("legacy item without a plan", text)
+
+    def test_open_items_of_another_plan_are_not_asked_about(self) -> None:
+        self.seed("- [open] legacy open item — found in Phase 9: Old on 2026-11-01",
+                  "- [open] open in plan A — found in Phase 1: Setup · plan A.md on 2026-11-02")
+        self.write("B.md", ONE_PHASE)
+        self.need()
+        proc = self.run_ralph("B.md", [{"write": {"a.txt": "a"}}])
+        self.assertIn("legacy open item", proc.stdout, self.show(proc))
+        self.assertNotIn("open in plan A", proc.stdout, self.show(proc))
+        self.assertIn("open in plan A", self.discovered())   # kept, untouched, for plan A
+
+    def test_legacy_lines_still_load_and_save(self) -> None:
+        self.seed("- [no-go] legacy item without a plan — found in Phase 9: Old on 2026-11-01")
+        self.write("B.md", ONE_PHASE)
+        self.need()
+        self.run_ralph("B.md", [{"write": {"a.txt": "a"}, "result": reply("done", "RALPH-DISCOVERED: something new")}])
+        self.assertIn("- [no-go] legacy item without a plan — found in Phase 9: Old on 2026-11-01", self.discovered())
+        self.assertIn("something new — found in Phase 1: Setup · plan B.md on", self.discovered())
+
+
+def load_ralph():
+    """Import ralph.py as a module (for unit tests of its helpers)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ralph_unit", RALPH)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["ralph_unit"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestSummary(unittest.TestCase):
+    """0.7.3: the progress line shows the runner's real summary, not the last count in any prose."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.summarize = staticmethod(load_ralph().summarize_tests)
+
+    def test_prose_after_the_summary_line_does_not_win(self) -> None:
+        text = ("1247 passed, 3 skipped, 11 deselected in 186.64s\n"
+                "The 3 skipped are guards that are meant to skip.")
+        self.assertEqual(self.summarize(text), ("1247 passed, 3 skipped, 11 deselected in 186.64s", False))
+
+    def test_prose_before_the_summary_line_does_not_win(self) -> None:
+        text = "Note: 2 failed earlier, now fixed.\n===== 40 passed, 1 skipped in 9.87s ====="
+        self.assertEqual(self.summarize(text), ("40 passed, 1 skipped in 9.87s", False))
+
+    def test_failures_are_reported_as_failures(self) -> None:
+        self.assertEqual(self.summarize("FAIL — 4 failed, 54 passed, 1 skipped in 23.18s"),
+                         ("4 failed, 54 passed, 1 skipped in 23.18s", True))
+        self.assertTrue(self.summarize("1 error in 0.50s")[1])
+
+    def test_zero_failed_is_not_a_failure(self) -> None:
+        self.assertEqual(self.summarize("1233 passed, 3 skipped, 0 failed in 186.64s"),
+                         ("1233 passed, 3 skipped, 0 failed in 186.64s", False))
+
+    def test_summary_without_a_duration(self) -> None:
+        self.assertEqual(self.summarize("PASS — 12 passed"), ("12 passed", False))
+
+    def test_no_counts_at_all(self) -> None:
+        self.assertEqual(self.summarize("the runner crashed"), ("finished", False))
+
+
+class PlanEditKeepsBudget(unittest.TestCase):
+    """0.7.4: a [c]hoose plan edit never changes the appetite / no-go lines on its own."""
+
+    PLAN = (
+        "# Phases\r\n"
+        "<!-- appetite: phases=4 agent-minutes=120 -->\r\n"
+        "<!-- no-go: something → no-go: keep it -->\r\n"
+        "\r\n"
+        "## Phase 1: One\r\n"
+        "- [x] T01 — done\r\n"
+    )
+
+    def setUp(self) -> None:
+        self.ralph = load_ralph()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.plan = self.tmp / "PHASES.md"
+        self.plan.write_bytes(self.PLAN.encode())
+
+    def edit(self, text: str) -> bool:
+        before = self.plan.read_bytes()
+        self.plan.write_bytes(text.encode())
+        return self.ralph.restore_meta_lines(self.plan, before)
+
+    def test_a_silent_re_bet_is_undone_and_the_new_phase_kept(self) -> None:
+        edited = (self.PLAN.replace("phases=4", "phases=5")
+                  + "\r\n## Phase 2: Two\r\n- [ ] T02 — new\r\n")
+        self.assertTrue(self.edit(edited))
+        text = self.plan.read_bytes().decode()
+        self.assertIn("<!-- appetite: phases=4 agent-minutes=120 -->", text)
+        self.assertNotIn("phases=5", text)
+        self.assertIn("## Phase 2: Two\r\n- [ ] T02 — new", text)
+        self.assertEqual(text.index("appetite"), self.PLAN.index("appetite"))
+
+    def test_removed_and_added_meta_lines_are_put_right(self) -> None:
+        edited = (self.PLAN.replace("<!-- no-go: something → no-go: keep it -->\r\n", "")
+                  .replace("# Phases\r\n", "# Phases\r\n<!-- appetite-override: phases=9 reason=\"x\" -->\r\n"))
+        self.assertTrue(self.edit(edited))
+        self.assertEqual(self.plan.read_bytes().decode(), self.PLAN)
+
+    def test_an_edit_that_leaves_them_alone_is_untouched(self) -> None:
+        edited = self.PLAN + "- [ ] T02 — new\r\n"
+        self.assertFalse(self.edit(edited))
+        self.assertEqual(self.plan.read_bytes().decode(), edited)
+
+    def test_choose_solution_restores_and_still_plans(self) -> None:
+        r = self.ralph
+        replies = iter([
+            "RALPH-OPTION: plan | Add Phase 2 | details",
+            None,   # the apply session: its edit is simulated below
+        ])
+
+        def fake_claude(prompt, read_only, timeout=1800):
+            reply = next(replies)
+            if not read_only:
+                self.assertIn("Never add, change or remove the `<!-- appetite", prompt)
+                self.plan.write_bytes((self.PLAN.replace("phases=4", "phases=5")
+                                       + "\r\n## Phase 2: Two\r\n- [ ] T02 — new\r\n").encode())
+                reply = "RALPH-APPLIED: Phase 2 — T02"
+            return reply
+
+        answers = iter(["1", "y"])
+        r._run_claude_text = fake_claude
+        r._ask = lambda _prompt: next(answers)
+        r.warn = lambda *_a, **_k: None
+        r.log = r.success = r.warn
+        item = ["open", "needs a new phase", "Phase 1: One", "2026-11-30", ""]
+        cwd = os.getcwd()
+        os.chdir(self.tmp)
+        self.addCleanup(os.chdir, cwd)
+        self.assertTrue(r.choose_solution(item, self.plan))
+        self.assertEqual(item[0], "planned")
+        text = self.plan.read_bytes().decode()
+        self.assertIn("phases=4", text)
+        self.assertIn("## Phase 2: Two", text)
 
 
 if __name__ == "__main__":

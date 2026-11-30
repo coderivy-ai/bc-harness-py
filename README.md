@@ -64,6 +64,19 @@ Cross-cutting: **`/ai-context`** keeps the context tree (`AGENTS.md`, `CLAUDE.md
 
 Between planning and execution: **`/prepare`** builds the per-project half of the harness — environment, test scope, test-runner, format hook, the `<bc-harness-env>` conventions block — and dry-runs the plan, so ralph's gates can be trusted from phase 1.
 
+### Two windows: the CLI builds, Claude Desktop follows along
+
+The harness runs in the terminal: the slash commands in Claude Code (the CLI), and ralph in its own terminal. Beside them, keep **one Claude Desktop session** (its Code tab) open on the project folder for the whole change. It never runs the harness; it reads, explains and drafts. It is worth the extra window for two reasons. It stays open across every phase, so it knows the whole change, while each ralph session starts fresh. And it did not write the code, so it checks the work without taking the agent's report at its word.
+
+| When | Ask Claude Desktop | Then, in the terminal |
+|---|---|---|
+| Before `/init` or `/plan` | *Read the code and draft a description of \<my change\> for /plan: what changes, acceptance criteria I can check, what is out of scope, a small appetite.* | Paste the text into `/plan "…"` or the `/init` interview |
+| When `/init`, `/plan` or `/prepare` asks you something | Paste the question: *what does each answer mean for the plan?* | Answer it |
+| After each ralph `--step` run | Save the terminal output to a file, then: *check this log against the plan and the diff — did the phase do what it should, do its numbers hold, is there anything to fix first?* | Run the next phase, or fix first |
+| At an `APPETITE` or `DISCOVERED WORK` stop | *ralph stopped here — what are my options, and which do you recommend?* | Answer ralph's prompt |
+
+While ralph is running, ask the Desktop session only to **read**: two agents editing the same folder at once overwrite each other's work. Let it edit files or commit only between phases, and only when you ask. Save the terminal output rather than relying on `.phases/logs/`. The gate verdicts, the file list and the final report appear only in the terminal. The tutorial (`docs/meta-harness-Tutorial.docx`, chapter 3) covers this routine in more detail.
+
 ## Installation
 
 This folder is both a Claude Code plugin (`.claude-plugin/plugin.json`, name `bc-harness-py`) and its own marketplace (`.claude-plugin/marketplace.json`, name `beer-and-code`). Install once per machine, from a local copy of this folder:
@@ -398,6 +411,17 @@ Gate 3 in `ralph.py` (since 0.7.0) — an independent verifier session reads the
 | `--verify-model` | verifier model, default `sonnet` (`RALPH_VERIFY_MODEL`) |
 | `--verify-access shell` (default) | Read, Glob, Grep plus a pre-approved Bash/PowerShell for quick checks such as one test — no permission prompts; told, not forced, to change nothing (`RALPH_VERIFY_ACCESS`) |
 | `--verify-access read-only` | the session has only Read, Glob and Grep — it cannot change anything |
+
+Fixed in 0.7.1: with git, `ralph.py` registers `/.phases/` in `.git/info/exclude` (as `ralph.sh` does, never touching the project's `.gitignore`), so its per-phase commits no longer include its own working files; a `.phases/` already committed by an earlier run is reported with the `git rm -r --cached .phases` that untracks it.
+
+Fixed in 0.7.2:
+
+- **Gate 3 remembers failures.** A phase that failed in an earlier run is recorded in `.phases/.failed`; on its next run the verifier checks it even when `--verify auto` would skip a clean first attempt (the case where a phase first stopped for a manual step, then was implemented). The record is cleared once the phase passes.
+- **Discovered work stays with its plan.** Each item in `.phases/discovered.md` records its plan (`· plan <path>`). Only that plan's no-gos are copied into it, and only its open items are asked about; another plan's items are kept untouched. Items written before 0.7.2 carry no plan: they are still asked about while open, but no longer copied into any plan.
+
+Fixed in 0.7.3: a test run's progress line, and the gate 2 result the verifier is told, now show the runner's real summary — the line with a duration, such as `1247 passed, 3 skipped in 186.6s` — instead of the last count mentioned anywhere in the output (an agent's sentence about "the 3 skipped" used to win). Only a failed or error count above 0 turns the line red.
+
+Fixed in 0.7.4: when [c]hoose writes a solution into the plan, the editing session may no longer touch the `<!-- appetite -->`, `<!-- appetite-override -->` or `<!-- no-go -->` lines. If it changes them anyway (for example raising `phases=4` to `phases=5` after adding a phase), ralph puts the original lines back and warns, so a re-bet is always yours and is recorded with its reason. The final report now re-reads the budget after a plan change, and when the plan is over it, says that the next run stops at the appetite check.
 
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
