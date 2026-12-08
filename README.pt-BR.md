@@ -441,6 +441,26 @@ Novo na 0.7.8 — `--model`. `--model opus` (ou `sonnet`, ou um id completo de m
 
 A linha de custo da fase (0.7.5) mostra quanto a escolha custa. Um `RALPH_VERIFY_MODEL` vazio agora volta para `sonnet` em vez de passar um modelo vazio.
 
+Novo na 0.8.0 — resumo das sessões. `python ralph.py --summary` lê os fluxos de eventos da última execução (`.phases/logs/*.jsonl`) e mostra o que cada sessão fez, fase por fase; `--summary 3` mostra só a fase 3. Não roda nenhuma sessão e não precisa de git. O mesmo texto vai para `.phases/summary.md`, de modo que uma sessão do Claude Desktop que acompanha a execução lê um arquivo só em vez dos logs brutos.
+
+```
+## Phase 5: Contagem AC 8 a partir dos atributos do produto
+
+1 implementation and 0 verifier session(s) · 6m 51s · $1.47 · tokens 1.4M in (1.3M from cache) · 25k out
+
+### Implementation session 1 · success · 6m 51s · 46 turns · $1.47
+
+- Tasks: 1 started, 1 done
+- Tools: 47 calls (27 Edit, 7 PowerShell, 6 Read, 5 Grep, 2 Agent); 27 edits, 7 shell commands
+- Files edited (4): `examples/age_manual_steps.py`, `docs/verification.md`, …
+- Test runs: 2 (0 red); last: 1309 passed, 3 skipped, 11 deselected in 192.30s from `test-runner subagent`
+- Final reply: RALPH-TASK 1 DONE T11 is done. …
+```
+
+Para cada sessão: o resultado (`success` ou o erro), tempo, turnos e custo; as ferramentas usadas; os arquivos editados; as execuções de testes e o último resultado; os comandos de shell que falharam; as linhas RALPH-TASK, RALPH-FIX e RALPH-DISCOVERED; e o começo da resposta final. Uma sessão do verificador mostra os vereditos (`TASK 2: INCOMPLETE — b.txt is empty`) e é identificada pela tentativa que verificou.
+
+O `.jsonl` era sobrescrito a cada tentativa, então um ciclo de correção apagava a sessão anterior. Agora cada sessão é acrescentada a ele depois de uma linha `{"type": "ralph_session", ...}`, e todas as tentativas ficam guardadas. Os logs cobrem só a última execução: o ralph limpa `.phases/logs/` quando uma execução começa, então com `--step` rode o resumo antes do próximo passo. O relatório final lembra o comando.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

@@ -38,7 +38,8 @@ RALPH = Path(os.environ.get("RALPH_PY") or Path(__file__).resolve().parent / "ra
 # answers DONE for every task the prompt lists. The last entry repeats. Each
 # session's argv goes to <role>-args-<n>.json. A call:
 #   {"write": {"path": "content"}, "say": ["text", ...],
-#    "result": {...} | null (no result event at all), "exit": 0, "sleep": s}
+#    "result": {...} | null (no result event at all), "exit": 0, "sleep": s,
+#    "events": [raw stream-json events emitted before the text]}
 MOCK = r'''
 import json, os, re, sys
 from pathlib import Path
@@ -69,6 +70,8 @@ for path, content in (call.get("write") or {}).items():
 def emit(event):
     sys.stdout.write(json.dumps(event) + "\n")
 emit({"type": "system", "subtype": "init"})
+for event in call.get("events") or []:   # raw stream events (tool calls and their results)
+    emit(event)
 for text in call.get("say") or []:
     emit({"type": "assistant", "parent_tool_use_id": None,
           "message": {"content": [{"type": "text", "text": text}]}})
@@ -1106,6 +1109,97 @@ class StrictMcp(RalphCase):
         proc = self.run_one("--mcp-config", "nope.json")
         self.assertEqual(proc.returncode, 1, self.show(proc))
         self.assertIn("no such file: nope.json", proc.stdout + proc.stderr)
+        self.assertEqual(self.calls_made(), 0)
+
+
+def tool(tid: str, name: str, **inp: str) -> dict:
+    return {"type": "assistant", "parent_tool_use_id": None,
+            "message": {"content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
+
+
+def tool_result(tid: str, text: str, error: bool = False) -> dict:
+    return {"type": "user", "parent_tool_use_id": None, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": error}]}}
+
+
+class SessionSummaryCommand(RalphCase):
+    """0.8.0: --summary reads the .jsonl event streams; fix cycles append instead of overwriting."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n- [ ] Create `b.txt`\n")
+
+    def run_fixed_phase(self) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        first = {
+            "write": {"b.txt": "x"},
+            "events": [tool("t1", "Write", file_path="b.txt"),
+                       tool("t2", "Bash", command="python -m pytest -q"),
+                       tool_result("t2", "1 failed, 2 passed in 0.5s", error=True),
+                       tool("t3", "Bash", command="ls missing"),
+                       tool_result("t3", "No such file", error=True)],
+            "say": ["RALPH-TASK 1 START"],
+            "result": dict(paid(0.5, text="RALPH-DISCOVERED: an endpoint is missing"),
+                           duration_ms=65000, num_turns=12),
+        }
+        second = {
+            "write": {"a.txt": "a"},
+            "events": [tool("t4", "Edit", file_path=str(self.proj / "a.txt"))],
+            "say": ["RALPH-FIX: create a.txt", "RALPH-TASK 1 DONE"],
+            "result": dict(paid(0.25, text="All done."), duration_ms=30000, num_turns=5),
+        }
+        proc = self.run_ralph("PLAN.md", [first, second], "--verify", "always",
+                              verify=[{"result": dict(paid(0.1, text="TASK 1: DONE\nTASK 2: INCOMPLETE — b.txt is empty"),
+                                                      duration_ms=9000, num_turns=3)},
+                                      {"result": paid(0.1, text="TASK 1: DONE\nTASK 2: DONE")}])
+        return proc
+
+    def summary(self, *extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(RALPH), "--summary", *extra], cwd=self.proj, capture_output=True, check=False,
+            text=True, encoding="utf-8", errors="replace", timeout=60,
+            env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+        )
+
+    def test_every_session_of_the_phase_is_summarized(self) -> None:
+        run = self.run_fixed_phase()
+        self.assertIn("python ralph.py --summary", run.stdout, self.show(run))
+        jsonl = (self.proj / ".phases" / "logs" / "phase-01-setup.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(jsonl.count('"ralph_session"'), 3)   # fix cycles appended, not overwrote
+
+        proc = self.summary()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = proc.stdout
+        self.assertIn("## Phase 1: Setup", out)
+        self.assertIn("### Implementation session 1 · success · 1m 5s · 12 turns · $0.50", out)
+        self.assertIn("### Implementation session 2 · success · 30s · 5 turns · $0.25", out)
+        self.assertIn("- Files edited (1): `b.txt`", out)
+        self.assertIn("- Files edited (1): `a.txt`", out)   # absolute path shown relative to the project
+        self.assertIn("- Test runs: 1 (1 red); last: 1 failed, 2 passed in 0.5s (red) from `python -m pytest -q`", out)
+        self.assertIn("- Shell commands that failed (1): `ls missing`", out)
+        self.assertIn("- RALPH-DISCOVERED: an endpoint is missing", out)
+        self.assertIn("- RALPH-FIX: create a.txt", out)
+        self.assertIn("- Tasks: 1 started, 0 done", out)
+        self.assertIn("### Verifier after attempt 2 · success · 9s · 3 turns · $0.10", out)
+        self.assertIn("### Verifier after attempt 3 · success · $0.10", out)
+        self.assertIn("- TASK 2: INCOMPLETE — b.txt is empty", out)
+        # The INCOMPLETE verdict started a third attempt (the fake engine repeats its last call).
+        self.assertIn("### Implementation session 3 ·", out)
+        self.assertIn("3 implementation and 2 verifier session(s)", out)
+        self.assertIn("$1.20", out)
+        self.assertIn("- TASK 2: INCOMPLETE — b.txt is empty", (self.proj / ".phases" / "summary.md")
+                      .read_text(encoding="utf-8"))
+
+    def test_one_phase_and_a_missing_phase(self) -> None:
+        self.run_fixed_phase()
+        self.assertEqual(self.summary("1").returncode, 0)
+        missing = self.summary("7")
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("No session logs for phase 7", missing.stdout + missing.stderr)
+
+    def test_no_logs_at_all(self) -> None:
+        proc = self.summary()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("No session logs for any phase", proc.stdout + proc.stderr)
         self.assertEqual(self.calls_made(), 0)
 
 

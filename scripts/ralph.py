@@ -46,6 +46,13 @@ Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier i
 shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
 186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
 
+New in 0.8.0. Session summary: `python ralph.py --summary [N]` reads the event streams of the
+latest run (.phases/logs/*.jsonl) and prints, per phase and session, the outcome, time, turns,
+cost and tokens, tools, files edited, test runs, failed shell commands, RALPH-TASK / FIX /
+DISCOVERED lines, the verifier's verdicts and the start of the final reply; it also writes
+.phases/summary.md. Each session now appends to the phase's .jsonl after a `ralph_session`
+marker, so fix cycles no longer overwrite the attempt before them.
+
 New in 0.7.8. --model (RALPH_MODEL) picks the model of the implementation sessions, their
 fix cycles and the [c]hoose sessions; without it they use Claude Code's default, as before.
 The verifier keeps --verify-model. The run's first lines name both models.
@@ -126,6 +133,8 @@ Usage:
     python ralph.py                                  # auto-resolves the phase plan
     python ralph.py --input .spec/features/x/PHASES.md
     python ralph.py --dry-run                        # split + build prompts, invoke nothing
+    python ralph.py --summary                        # what each session of the last run did
+    python ralph.py --summary 3                      # ... just phase 3
     python ralph.py --step                           # run the next pending phase, then stop
     python ralph.py --only 3                         # just phase 3
     python ralph.py --no-git                         # don't run any git command
@@ -1112,7 +1121,10 @@ def run_engine(
     events_path = log_path.with_suffix(".jsonl")
     timed_out = threading.Event()
     with log_path.open("w", encoding="utf-8") as logfh, \
-            events_path.open("w", encoding="utf-8") as evfh:
+            events_path.open("a", encoding="utf-8") as evfh:
+        # Appended after a marker, so a fix cycle no longer overwrites the attempt before it (0.8.0).
+        evfh.write(json.dumps({"type": "ralph_session", "role": role,
+                               "started": datetime.now().isoformat(timespec="seconds")}) + "\n")
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -1430,6 +1442,237 @@ class StreamProgress:
             if self.echo_result:
                 sys.stdout.write(text)
             self.logfh.write(text)
+
+
+# ---------------------------------------------------------------------------
+# Session summary (0.8.0). Every session's raw event stream is appended to
+# .phases/logs/<phase>.jsonl (the verifier's to <phase>.verify-<n>.jsonl) after a
+# `{"type": "ralph_session", ...}` marker line, so fix cycles no longer overwrite
+# each other. `python ralph.py --summary [N]` reads those files (no engine, no
+# git) and prints, per phase and per session: the outcome, time, turns, cost and
+# tokens, the tools used, the files edited, the test runs, the shell commands that
+# failed, the RALPH-TASK / RALPH-FIX / RALPH-DISCOVERED lines, the verifier's
+# verdicts and the start of the final reply. It also writes .phases/summary.md, so
+# a Claude Desktop session can read one file instead of the raw logs. The logs
+# cover the latest run: ralph clears .phases/logs/ when a run starts.
+# ---------------------------------------------------------------------------
+
+SUMMARY_FILE = PHASES_DIR / "summary.md"
+_DISCOVERED_LINE = re.compile(r"^\s*\**RALPH-DISCOVERED\**\s*:\s*(.+?)\s*$", re.MULTILINE)
+_TEST_COMMAND = re.compile(r"\b(pytest|unittest|vitest|jest|phpunit|go test|cargo test|npm (?:run )?test)\b")
+
+
+@dataclass
+class SessionSummary:
+    role: str = "impl"                   # impl | verify
+    started: str = ""
+    outcome: str = "no result event"     # success, or the error subtype
+    seconds: float | None = None
+    turns: int | None = None
+    usage: Usage | None = None
+    reply: str = ""
+    tasks_started: int = 0
+    tasks_done: int = 0
+
+    def __post_init__(self) -> None:
+        self.tools: dict[str, int] = {}
+        self.files: list[str] = []
+        self.tests: list[tuple[str, str, bool]] = []   # (command, summary, failed)
+        self.failed_commands: list[str] = []
+        self.fixes: list[str] = []
+        self.discovered: list[str] = []
+
+
+def _project_relative(path: str) -> str:
+    if not path:
+        return ""
+    p = Path(path)
+    if not p.is_absolute():
+        return p.as_posix()
+    try:
+        return p.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except (OSError, ValueError):
+        return p.as_posix()
+
+
+def _summarize_events(lines: list[str], role: str) -> list[SessionSummary]:
+    """One SessionSummary per session in a .jsonl; a file without markers is one session."""
+    sessions: list[SessionSummary] = []
+    pending: dict[str, tuple[str, str]] = {}   # tool_use_id -> (kind, command)
+    current: SessionSummary | None = None
+    for raw in lines:
+        try:
+            event = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "ralph_session" or current is None:
+            current = SessionSummary(role=str(event.get("role") or role), started=str(event.get("started") or ""))
+            sessions.append(current)
+            pending.clear()
+            if kind == "ralph_session":
+                continue
+        s = current
+        if kind == "assistant":
+            for block in (event.get("message") or {}).get("content") or []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "text" and event.get("parent_tool_use_id") is None:
+                    text = block.get("text", "")
+                    for _number, what in _TASK_EVENT.findall(text):
+                        if what.upper() == "START":
+                            s.tasks_started += 1
+                        else:
+                            s.tasks_done += 1
+                    s.fixes += [m.strip() for m in _FIX_MARK.findall(text)]
+                elif block.get("type") == "tool_use":
+                    name = str(block.get("name", ""))
+                    args = block.get("input") or {}
+                    s.tools[name] = s.tools.get(name, 0) + 1
+                    if name in _EDIT_TOOLS:
+                        target = _project_relative(str(args.get("file_path") or args.get("notebook_path") or ""))
+                        if target and target not in s.files:
+                            s.files.append(target)
+                    elif name in _SHELL_TOOLS:
+                        command = (str(args.get("command", "")).strip().splitlines() or [""])[0][:120]
+                        kind_of = "test" if _TEST_COMMAND.search(command) else "shell"
+                        pending[block.get("id", "")] = (kind_of, command)
+                    elif name in _AGENT_TOOLS and "test" in str(args.get("subagent_type", "")):
+                        pending[block.get("id", "")] = ("test", f"{args.get('subagent_type')} subagent")
+        elif kind == "user":
+            content = (event.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if not (isinstance(block, dict) and block.get("type") == "tool_result"):
+                    continue
+                what, command = pending.pop(block.get("tool_use_id", ""), ("", ""))
+                if what == "test":
+                    summary, bad = summarize_tests(_block_text(block.get("content")))
+                    s.tests.append((command, summary, bad or bool(block.get("is_error"))))
+                elif what == "shell" and block.get("is_error"):
+                    s.failed_commands.append(command)
+        elif kind == "result":
+            s.outcome = "success" if not event.get("is_error") else str(event.get("subtype") or "error")
+            if isinstance(event.get("duration_ms"), (int, float)):
+                s.seconds = event["duration_ms"] / 1000
+            if isinstance(event.get("num_turns"), int):
+                s.turns = event["num_turns"]
+            s.usage = Usage.from_event(event)
+            s.reply = str(event.get("result") or "")
+            s.discovered += _DISCOVERED_LINE.findall(s.reply)
+    return sessions
+
+
+def _phase_title(stem: str) -> str:
+    path = PHASES_DIR / f"{stem}.md"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            heading = PHASE_HEADING.match(line)
+            if heading:
+                return heading.group(1)
+    return stem
+
+
+def _session_lines(s: SessionSummary, label: str) -> list[str]:
+    head = [label, s.outcome]
+    if s.seconds is not None:
+        head.append(format_duration(int(s.seconds)))
+    if s.turns is not None:
+        head.append(f"{s.turns} turns")
+    if s.usage is not None and s.usage.reported:
+        head.append(s.usage.short())
+    out = [f"### {' · '.join(head)}", ""]
+    if s.role == "impl" and (s.tasks_started or s.tasks_done):
+        out.append(f"- Tasks: {s.tasks_started} started, {s.tasks_done} done")
+    if s.tools:
+        edits = sum(n for t, n in s.tools.items() if t in _EDIT_TOOLS)
+        shells = sum(n for t, n in s.tools.items() if t in _SHELL_TOOLS)
+        parts = [f"{n} {t}" for t, n in sorted(s.tools.items(), key=lambda kv: (-kv[1], kv[0]))]
+        out.append(f"- Tools: {sum(s.tools.values())} calls ({', '.join(parts)}); {edits} edits, "
+                   f"{shells} shell commands")
+    if s.files:
+        shown = ", ".join(f"`{f}`" for f in s.files[:15])
+        more = f" and {len(s.files) - 15} more" if len(s.files) > 15 else ""
+        out.append(f"- Files edited ({len(s.files)}): {shown}{more}")
+    if s.tests:
+        last_cmd, last, bad = s.tests[-1]
+        reds = sum(1 for *_, b in s.tests if b)
+        out.append(f"- Test runs: {len(s.tests)} ({reds} red); last: {last}{' (red)' if bad else ''} "
+                   f"from `{last_cmd}`")
+    if s.failed_commands:
+        out.append(f"- Shell commands that failed ({len(s.failed_commands)}): "
+                   + "; ".join(f"`{c}`" for c in s.failed_commands[:5]))
+    for fix in s.fixes:
+        out.append(f"- RALPH-FIX: {fix}")
+    for item in s.discovered:
+        out.append(f"- RALPH-DISCOVERED: {item}")
+    if s.role == "verify":
+        verdicts = parse_verdicts(s.reply)
+        for n in sorted(verdicts):
+            status, reason = verdicts[n]
+            out.append(f"- TASK {n}: {status}" + (f" — {reason}" if reason else ""))
+    elif s.reply.strip():
+        flat = " ".join(s.reply.strip().split())
+        out.append(f"- Final reply: {flat[:240]}{'…' if len(flat) > 240 else ''}")
+    return out + [""]
+
+
+def build_summary(only: str | None = None) -> str | None:
+    """The markdown summary of every phase's sessions in .phases/logs/, or None when there are none."""
+    files = sorted(LOG_DIR.glob("*.jsonl")) if LOG_DIR.is_dir() else []
+    by_phase: dict[str, list[Path]] = {}
+    for f in files:
+        by_phase.setdefault(f.stem.split(".verify-")[0], []).append(f)
+    wanted = re.compile(rf"^phase-0*{re.escape(only)}-") if only else None
+    out = ["# Session summary", "",
+           "From `.phases/logs/*.jsonl` (the latest run). Cost is at API prices.", ""]
+    found = False
+    for stem in sorted(by_phase):
+        if wanted and not wanted.match(stem):
+            continue
+        found = True
+        sessions: list[tuple[str, SessionSummary]] = []
+        for f in (f for f in by_phase[stem] if ".verify-" not in f.name):
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+            for i, s in enumerate(_summarize_events(lines, "impl"), 1):
+                sessions.append((f"Implementation session {i}", s))
+        for f in sorted(f for f in by_phase[stem] if ".verify-" in f.name):
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+            # verify-<n>: the verifier of attempt n; a trailing "b" is its one retry.
+            tag = f.stem.split(".verify-")[1]
+            label = f"Verifier after attempt {tag.rstrip('b')}" + (" (retry)" if tag.endswith("b") else "")
+            for s in _summarize_events(lines, "verify"):
+                sessions.append((label, s))
+        total = Usage()
+        seconds = 0.0
+        for _, s in sessions:
+            total.add(s.usage)
+            seconds += s.seconds or 0
+        n_impl = sum(1 for _, s in sessions if s.role == "impl")
+        head = (f"{n_impl} implementation and {len(sessions) - n_impl} verifier session(s) · "
+                f"{format_duration(int(seconds))}")
+        if total.reported:
+            head += f" · {total.short()} · {total.tokens_text()}"
+        out += [f"## {_phase_title(stem)}", "", head, ""]
+        for label, s in sessions:
+            out += _session_lines(s, label)
+    if not found:
+        return None
+    return "\n".join(out).rstrip() + "\n"
+
+
+def print_summary(only: str | None) -> int:
+    text = build_summary(only)
+    if text is None:
+        what = f"phase {only}" if only else "any phase"
+        fail(f"No session logs for {what} in {LOG_DIR.as_posix()}/: run a phase first "
+             "(ralph clears the logs when a run starts).")
+        return 1
+    print(text)
+    SUMMARY_FILE.write_text(text, encoding="utf-8")
+    log(f"Written to {SUMMARY_FILE.as_posix()}")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -2687,7 +2930,14 @@ def main() -> int:
         help="with --strict-mcp (implies it): MCP servers the sessions may load, from this JSON "
         "file (e.g. the project's .mcp.json). Repeatable",
     )
+    parser.add_argument(
+        "--summary", nargs="?", const="", metavar="N",
+        help="summarize the sessions of the latest run from .phases/logs/*.jsonl (every phase, or "
+        "just phase N), print it, write .phases/summary.md, and exit. Runs no session",
+    )
     args = parser.parse_args()
+    if args.summary is not None:
+        return print_summary(args.summary or None)
 
     global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS, SCOPE_CHECK
     SCOPE_CHECK = args.scope_check or SCOPE_CHECK
@@ -2897,6 +3147,8 @@ def main() -> int:
 
     print()
     log(f"Total duration: {format_duration(total_duration)}")
+    if not args.dry_run and (completed or failed):
+        log("What each session did: python ralph.py --summary  (also writes .phases/summary.md)")
     if ENGINE_USAGE.reported:
         plan_cost = sum(e.get("cost_usd", 0.0)
                         for e in _load_ledger()["plans"].get(input_file.as_posix(), {}).values())

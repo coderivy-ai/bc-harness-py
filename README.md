@@ -470,6 +470,26 @@ New in 0.7.8 — `--model`. `--model opus` (or `sonnet`, or a full model id; `RA
 
 The phase's cost line (0.7.5) shows what the choice costs. An empty `RALPH_VERIFY_MODEL` now falls back to `sonnet` instead of passing an empty model.
 
+New in 0.8.0 — session summary. `python ralph.py --summary` reads the event streams of the latest run (`.phases/logs/*.jsonl`) and prints what each session did, phase by phase; `--summary 3` does just phase 3. It runs no session and needs no git. The same text goes to `.phases/summary.md`, so a Claude Desktop session following along can read one file instead of the raw logs.
+
+```
+## Phase 5: Contagem AC 8 a partir dos atributos do produto
+
+1 implementation and 0 verifier session(s) · 6m 51s · $1.47 · tokens 1.4M in (1.3M from cache) · 25k out
+
+### Implementation session 1 · success · 6m 51s · 46 turns · $1.47
+
+- Tasks: 1 started, 1 done
+- Tools: 47 calls (27 Edit, 7 PowerShell, 6 Read, 5 Grep, 2 Agent); 27 edits, 7 shell commands
+- Files edited (4): `examples/age_manual_steps.py`, `docs/verification.md`, …
+- Test runs: 2 (0 red); last: 1309 passed, 3 skipped, 11 deselected in 192.30s from `test-runner subagent`
+- Final reply: RALPH-TASK 1 DONE T11 is done. …
+```
+
+For each session: its outcome (`success` or the error), time, turns and cost; the tools it used; the files it edited; its test runs and the last result; the shell commands that failed; its RALPH-TASK, RALPH-FIX and RALPH-DISCOVERED lines; and the start of its final reply. A verifier session shows its verdicts (`TASK 2: INCOMPLETE — b.txt is empty`) and is labelled with the attempt it checked.
+
+The `.jsonl` used to be overwritten by every attempt, so a fix cycle erased the session before it. Each session now appends to it after a `{"type": "ralph_session", ...}` line, so all attempts are kept. The logs cover the latest run only: ralph clears `.phases/logs/` when a run starts, so with `--step` run the summary before the next step. The final report reminds you of the command.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)
