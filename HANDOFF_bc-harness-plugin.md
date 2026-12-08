@@ -14,10 +14,10 @@ Written 2026-12-03 from the files on disk. Primary reader: a fresh Claude sessio
 - **Plugin tests.** There's no venv in the plugin folder, so borrow search_project's interpreter:
   ```bash
   cd "GitHub/beer-and-code-harness-python/scripts"
-  ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 72 passed, 1 skipped (2026-12-08)
+  ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 83 passed, 1 skipped (2026-12-08)
   bash test-venv-guard.sh ; bash test-ralph.sh ; bash check-shell.sh
   ```
-- **Installed plugin:** `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/` (0.7.5 is in the source; the user reinstalls to get it).
+- **Installed plugin:** `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/` (0.7.6 is in the source; the user reinstalls to get it).
   - Users run ralph from there:
     ```bash
     .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/scripts/ralph.py" --step --input <PHASES.md>
@@ -49,6 +49,7 @@ search_project is the real project the harness is exercised on.
 | Progress line shows the test runner's real summary (`summarize_tests`) | 0.7.3 |
 | `[c]hoose` plan edits can no longer change appetite, override or no-go lines (`restore_meta_lines`); final report says the next run stops at APPETITE | 0.7.4 (2026-11-30) |
 | Cost and tokens: per session (`engine finished`), per phase (COMPLETE/FAILED/STOPPED, all attempts + verifier), per run and plan total (final report), ledger `cost_usd`/`tokens`; `[c]hoose` sessions use `--output-format json`. Cost is reported, not budgeted | 0.7.5 (2026-12-08) |
+| Scope check, a warning gate (`scope_check`): after each phase, changed files that are protected (`DEFAULT_PROTECTED` + plan `<!-- protected: ... -->` lines; `none` drops defaults) or outside the phase's areas (`phase_areas`: backticked paths on Files/Arquivos/Tests/Testes/Areas lines) are listed, appended to the phase log, repeated in the final report. Never fails a phase. Prompt gets a `## Scope` section. `--scope-check off` / `RALPH_SCOPE_CHECK`. `/init` project-phases template now asks for `**Areas:**` on each Goal line | 0.7.6 (2026-12-08) |
 | meta-harness tutorial updated for 0.7.0–0.7.4, plus the "two windows" section | 2026-11-30 |
 | Workshop guide (docx/pdf, 12 pp) and deck (26 slides, Coder Ivy brand template) for 0.7.4, plus the two-window routine | 2026-11-30 |
 | READMEs (EN and pt-BR): "Two windows" subsection in Workflow overview | 2026-11-30 |
@@ -127,9 +128,9 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 
 | File | Purpose |
 |---|---|
-| `scripts/ralph.py` | phase loop, 0.7.5: `Usage`, `parse_json_reply`, `engine_mark`/`record_engine_time` (cost and tokens); 0.7.4 `restore_meta_lines` |
-| `scripts/test_ralph_py.py` | red/green suite with a fake claude (72 passed, 1 skipped); `CostAndTokens`, `UsageFormat` are 0.7.5 |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.7.5 |
+| `scripts/ralph.py` | phase loop, 0.7.6: `phase_areas`, `read_protected`, `scope_findings`, `scope_check`, `scope_prompt` (scope check); 0.7.5: `Usage`, `parse_json_reply`, `engine_mark`/`record_engine_time` (cost and tokens); 0.7.4 `restore_meta_lines` |
+| `scripts/test_ralph_py.py` | red/green suite with a fake claude (83 passed, 1 skipped); `ScopeCheck`, `ScopeAreas` are 0.7.6; `CostAndTokens`, `UsageFormat` are 0.7.5 |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.7.6 |
 | `README.md`, `README.pt-BR.md` | "Fixed in 0.7.4" paragraphs, plus the "Two windows" subsection after Workflow overview |
 | `docs/meta-harness-Tutorial.docx` | copy of the tutorial (36 pp) |
 | `docs/architecture.html` | existing architecture page (mermaid); the slide-6 source of truth |
@@ -189,11 +190,11 @@ $p=(Resolve-Path "out.docx").Path; $w=New-Object -ComObject Word.Application; $w
 
 ### Harness gap analysis (2026-12-08, Meri Nova "What the Heck is Agent Harness")
 
-Against the article's 8 components, the gaps found were, in order: (1) cost/tokens — DONE in 0.7.5; (2) scope check: nothing judges which files a phase changed (`report_changes` only lists them) — a protected-paths gate or PreToolUse deny hook; (3) implementation sessions inherit every user MCP server/plugin (no `--strict-mcp-config`; the verifier has it); (4) no `--model`/`RALPH_MODEL` for implementation sessions; (5) lower: a `.jsonl` trajectory summary, container/worktree isolation docs. Not gaps by design: no mid-phase resume/branching, no compaction (fresh session per phase). Multi-provider = deferred codex item.
+Against the article's 8 components, the gaps found were, in order: (1) cost/tokens — DONE in 0.7.5; (2) scope check — DONE in 0.7.6 as a warning gate (a PreToolUse deny hook was not done: it would block mid-session, and the user asked for a warning); (3) implementation sessions inherit every user MCP server/plugin (no `--strict-mcp-config`; the verifier has it); (4) no `--model`/`RALPH_MODEL` for implementation sessions; (5) lower: a `.jsonl` trajectory summary, container/worktree isolation docs. Not gaps by design: no mid-phase resume/branching, no compaction (fresh session per phase). Multi-provider = deferred codex item.
 
 ## 5. Open items / next steps
 
-1. **Next harness gaps** (user picks): scope check, MCP surface, implementation `--model` (see the gap analysis above).
+1. **Next harness gaps** (user picks): MCP surface (`--strict-mcp-config` for implementation sessions), implementation `--model` (see the gap analysis above). Tutorial/guide/deck mention 0.7.6 only briefly.
 2. **Check the deck title on the presenting machine.** Slide 6's title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
 2. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
 3. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
@@ -229,7 +230,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## Takeaways
 
-- The plugin is at 0.7.5 (cost and tokens) and all its tests are green.
+- The plugin is at 0.7.6 (scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
 - The budget only grows through a re-bet the developer records; ralph undoes any silent change.
 - The deck is edited by XML, never rebuilt, and `deck.js` is kept in step.
 - The tutorial is also the workshop guide's template: edit one, rebuild and check the other.

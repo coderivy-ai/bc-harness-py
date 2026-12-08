@@ -410,6 +410,21 @@ Novo na 0.7.5 — custo e tokens. Toda sessão do Claude Code termina com um eve
 
 Uma sessão que não informa uso não mostra custo, e nada mais muda. O apetite continua em fases e agent-minutes; o custo é informado, não orçado.
 
+Novo na 0.7.6 — scope check, um gate de aviso. Depois de cada fase, aprovada ou não, o `ralph.py` compara os arquivos que as sessões da fase mudaram com duas listas:
+
+- **Arquivos protegidos**, que nenhuma fase deveria tocar: `.env` e `.env.*` (mas não `.env.example`, `.sample`, `.template`, `.dist`), `.claude/`, `.spec/` (exceto o plano em execução), `CLAUDE.md` e `AGENTS.md`. Acrescente os seus com uma linha no plano, fora das fases: `<!-- protected: migrations/ alembic.ini -->`; `<!-- protected: none -->` remove os padrões. Uma fase que cita um caminho protegido (o arquivo, ou uma pasta que o contém) pode mudá-lo.
+- **As áreas que a fase cita**: os caminhos entre crases nas linhas `Files:` / `Arquivos:` / `Tests:` / `Testes:` / `Areas:` / `Áreas:`. O PHASES.md do `/plan` já os traz por tarefa; num plano do `/init`, acrescente `` · **Areas:** `src/pkg/search/`, `tests/search/` `` à linha Goal da fase. Um arquivo citado abre a pasta dele (arquivos vizinhos e testes ao lado entram no escopo); um caminho terminado em `/` é uma pasta; um arquivo na raiz abre só a si mesmo. Uma fase que não cita áreas é verificada só quanto aos protegidos.
+
+```
+[10:12:40]   scope check: WARNING — 2 file(s) this phase was not expected to change:
+    ! .env  (protected)
+    ! docs/notes.md  (outside the areas the phase names)
+[10:12:40]   areas the phase names: src/app/main.py, tests/test_main.py
+[10:12:40]   a warning, not a failure: review these changes before the next phase
+```
+
+O aviso nunca reprova uma fase: os gates 0–3 continuam decidindo. Ele é acrescentado ao log da fase (útil quando o Claude Desktop lê os logs) e repetido no relatório final. A nova seção `## Scope` do prompt informa à sessão as mesmas áreas e arquivos protegidos, e pede que ela diga o motivo quando precisar trabalhar fora delas. `--scope-check off` (ou `RALPH_SCOPE_CHECK=off`) desliga a verificação.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

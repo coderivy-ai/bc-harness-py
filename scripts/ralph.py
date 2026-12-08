@@ -46,6 +46,13 @@ Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier i
 shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
 186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
 
+New in 0.7.6. Scope check, a warning gate after each phase: changed files that are
+protected (.env, .env.*, .claude/, .spec/ except the plan, CLAUDE.md, AGENTS.md, plus the
+plan's `<!-- protected: ... -->` lines) or outside the areas the phase names (the backticked
+paths on its Files / Arquivos / Tests / Testes / Areas lines) are listed in yellow, appended
+to the phase log and repeated in the final report. It never fails a phase. The prompt tells
+the session the same areas and protected files. --scope-check off (RALPH_SCOPE_CHECK) turns it off.
+
 New in 0.7.5. Cost and tokens: each session's `result` event reports total_cost_usd (at API
 prices) and its token usage. The `engine finished` line shows the session's cost; the
 COMPLETE / FAILED / STOPPED line the phase's (every attempt and the verifier); the final
@@ -119,6 +126,7 @@ Usage:
     python ralph.py --engine-timeout 60              # kill a session after 60 minutes
     python ralph.py --verify always                  # gate 3 on every attempt
     python ralph.py --verify-access read-only        # verifier can only read files
+    python ralph.py --scope-check off                # no scope warnings
 
 After every phase it prints the files that were added, modified and removed, so
 you can see what the phase produced without needing git.
@@ -132,6 +140,7 @@ Prerequisites:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -144,7 +153,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 PHASES_DIR = Path(".phases")
 LOG_DIR = PHASES_DIR / "logs"
@@ -172,6 +181,7 @@ VERIFY_MODE = os.environ.get("RALPH_VERIFY", "auto")             # always | auto
 VERIFY_MODEL = os.environ.get("RALPH_VERIFY_MODEL", "sonnet")
 VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
+SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | off (--scope-check)
 
 # bc-harness's contract is `## Phase N: Title`. Earlier Beer-and-Code repos used
 # an em-dash, so both are accepted — but a heading that deviates further (wrong
@@ -522,6 +532,184 @@ def report_changes(before: dict[str, tuple[int, int]], after: dict[str, tuple[in
     )
 
 
+# ---------------------------------------------------------------------------
+# Scope check (since 0.7.6) — a warning gate, never a verdict. After a phase, the
+# files its sessions changed are compared with two lists:
+#   - protected files, which no phase should touch: DEFAULT_PROTECTED, plus each
+#     `<!-- protected: path ... -->` line of the plan (`<!-- protected: none -->`
+#     drops the defaults); a phase that names a protected path itself may touch it;
+#   - the areas the phase names: the backticked paths on its Files / Arquivos /
+#     Tests / Testes / Areas / Áreas lines. A named file opens its folder (new
+#     siblings and tests next to it are in scope); a path ending in / is a folder.
+# A phase that names no areas is checked for protected files only. The warning
+# is printed after the file list, appended to the phase log and repeated in the
+# final report; the phase still completes or fails on gates 0-3 alone.
+# ---------------------------------------------------------------------------
+
+DEFAULT_PROTECTED = (".env", ".env.*", ".claude/", ".spec/", "CLAUDE.md", "AGENTS.md")
+# `.env.example` and friends are templates, meant to be edited — not secrets.
+_TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
+_AREA_LABEL = re.compile(
+    r"(?:^|[\s*·(-])(?:files|arquivos|tests|testes|areas|áreas)\s*\**\s*:\s*\**(.*)$",
+    re.IGNORECASE,
+)
+_BACKTICK = re.compile(r"`([^`\s]+)`")
+SCOPE_WARNINGS: list[tuple[str, int]] = []   # (phase title, files flagged), for the final report
+_SCOPE_NOTED_NO_AREAS = False
+
+
+def _clean_area(token: str) -> str | None:
+    """A backticked token as a project-relative path, or None when it is not a path."""
+    token = token.split("::", 1)[0].strip().strip("\"'")
+    while token.startswith("./"):
+        token = token[2:]
+    if not token or token.startswith(("/", "-", "$")) or "://" in token:
+        return None
+    if any(c in token for c in "{}<>|=,;()"):
+        return None
+    if "/" not in token and not PurePosixPath(token).suffix[1:].isalnum():
+        return None   # a name (`log_dir`, `test_x`), not a path
+    return token
+
+
+def phase_areas(phase_text: str) -> list[str]:
+    """The paths a phase names on its Files / Tests / Areas lines, in order, deduplicated."""
+    found: list[str] = []
+    in_fence = False
+    for line in phase_text.splitlines():
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        label = None if in_fence else _AREA_LABEL.search(line)
+        if not label:
+            continue
+        # The rest of the line, up to the next `·` field of a one-line header.
+        for token in _BACKTICK.findall(label.group(1).split("·", 1)[0]):
+            area = _clean_area(token)
+            if area and area not in found:
+                found.append(area)
+    return found
+
+
+def read_protected(input_file: Path) -> list[str]:
+    """DEFAULT_PROTECTED plus the plan's `<!-- protected: ... -->` lines."""
+    patterns = list(DEFAULT_PROTECTED)
+    if input_file.is_file():
+        for line in _read_lines(input_file)[0]:
+            meta = _META.match(line)
+            if not meta or meta.group(1).lower() != "protected":
+                continue
+            value = meta.group(2).strip()
+            if value.lower() == "none":
+                patterns = []
+                continue
+            patterns += [_clean_area(t) or t for t in value.replace(",", " ").split()]
+    return patterns
+
+
+def in_area(path: str, area: str) -> bool:
+    if any(c in area for c in "*?["):
+        return fnmatch.fnmatchcase(path, area)
+    if area.endswith("/"):
+        return path.startswith(area)
+    if path == area or path.startswith(area + "/"):
+        return True
+    parent = PurePosixPath(area).parent.as_posix()
+    # A named file opens its folder; a file at the root opens only itself.
+    return bool(PurePosixPath(area).suffix) and parent != "." and path.startswith(parent + "/")
+
+
+def is_protected(path: str, patterns: list[str]) -> bool:
+    name = PurePosixPath(path).name
+    for pattern in patterns:
+        if pattern.endswith("/"):
+            if path.startswith(pattern):
+                return True
+        elif "/" in pattern:
+            if fnmatch.fnmatchcase(path, pattern):
+                return True
+        elif fnmatch.fnmatchcase(name, pattern) and not name.endswith(_TEMPLATE_SUFFIXES):
+            return True
+    return False
+
+
+def _project_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except (OSError, ValueError):
+        return path.as_posix()
+
+
+def scope_findings(changed: set[str], areas: list[str], protected: list[str], plan: str) -> list[tuple[str, str]]:
+    """(path, reason) for every changed file that is protected or outside the named areas."""
+    findings = []
+    for path in sorted(changed):
+        if path == plan:
+            continue   # the plan itself: ticking its boxes is part of the work
+        # A protected path is allowed only when the phase names it (the file, or a folder holding it).
+        named_protected = any(path == a or (a.endswith("/") and in_area(path, a)) for a in areas)
+        if is_protected(path, protected) and not named_protected:
+            findings.append((path, "protected"))
+        elif areas and not any(in_area(path, a) for a in areas):
+            findings.append((path, "outside the areas the phase names"))
+    return findings
+
+
+def scope_check(phase: Phase, input_file: Path, changed: set[str], log_path: Path) -> None:
+    """Warn about protected or out-of-area changes. Never fails the phase."""
+    global _SCOPE_NOTED_NO_AREAS
+    if SCOPE_CHECK == "off" or not changed:
+        return
+    areas = phase_areas(phase.path.read_text(encoding="utf-8", errors="replace"))
+    findings = scope_findings(changed, areas, read_protected(input_file), _project_path(input_file))
+    if not areas and not _SCOPE_NOTED_NO_AREAS:
+        _SCOPE_NOTED_NO_AREAS = True
+        log("  scope check: this phase names no file areas (Files: / Areas: lines) — only")
+        log("  protected files are checked")
+    if not findings:
+        if areas:
+            success("  scope check: every change is inside the phase's areas")
+        return
+    print()
+    warn(f"  scope check: WARNING — {len(findings)} file(s) this phase was not expected to change:")
+    for path, reason in findings:
+        print(f"    {C.YELLOW}! {path}{C.OFF}  ({reason})")
+    if areas:
+        log(f"  areas the phase names: {', '.join(areas)}")
+    warn("  a warning, not a failure: review these changes before the next phase")
+    SCOPE_WARNINGS.append((phase.title, len(findings)))
+    try:
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n[scope check] {len(findings)} file(s) outside the phase's scope:\n")
+            fh.writelines(f"  {path} ({reason})\n" for path, reason in findings)
+    except OSError:
+        pass
+
+
+def scope_prompt(phase: Phase, input_file: Path) -> str:
+    """The prompt's Scope section: what the check will compare the session's changes with."""
+    if SCOPE_CHECK == "off":
+        return ""
+    areas = phase_areas(phase.path.read_text(encoding="utf-8", errors="replace"))
+    protected = read_protected(input_file)
+    if not areas and not protected:
+        return ""
+    text = "\n## Scope\n"
+    if areas:
+        text += (
+            "This phase works in: " + ", ".join(f"`{a}`" for a in areas) + " (a named file\n"
+            "includes its folder). Change files elsewhere only when the work really needs it,\n"
+            "and say which and why in your final reply: the orchestrator reports every change\n"
+            "outside these areas to the developer.\n"
+        )
+    if protected:
+        text += (
+            "Do not change these unless this phase names them: "
+            + ", ".join(f"`{p}`" for p in protected) + ".\n"
+        )
+    return text
+
+
 def slugify(title: str) -> str:
     """'Phase 1 — Foundation & Database' -> 'phase-01-foundation-database'."""
     slug = title.lower()
@@ -747,7 +935,7 @@ Build everything else you can, and in your FINAL reply put one standalone line
 per item, exactly in this form:
 RALPH-DISCOVERED: <what is missing, and which task needs it>
 The developer decides whether it gets planned or becomes a no-go.
-{no_gos}
+{scope}{no_gos}
 ## Phase to implement
 {phase_body}
 """
@@ -788,6 +976,7 @@ def phase_prompt(phase: Phase, input_file: Path) -> str:
     return PROMPT_TEMPLATE.format(
         input_file=input_file.as_posix(),
         phase_body=phase.path.read_text(encoding="utf-8"),
+        scope=scope_prompt(phase, input_file),
         no_gos=NO_GOS_SECTION.format(items="\n".join(f"- {n}" for n in no_gos)) if no_gos else "",
     )
 
@@ -1427,7 +1616,7 @@ def select_progress(input_file: Path) -> None:
 # itself (a re-bet that is written down, with its reason).
 # ---------------------------------------------------------------------------
 
-_META = re.compile(r"^\s*<!--\s*(appetite|appetite-override|no-go)\s*:\s*(.*?)\s*-->\s*$", re.IGNORECASE)
+_META = re.compile(r"^\s*<!--\s*(appetite|appetite-override|no-go|protected)\s*:\s*(.*?)\s*-->\s*$", re.IGNORECASE)
 _KV = re.compile(r'([A-Za-z-]+)=(?:"([^"]*)"|(\S+))')
 _TASK = re.compile(r"^\s*[-*]\s+\[([ xX-])\]")
 _PENDING_LINE = re.compile(r"^(\s*[-*]\s+)\[ \]")
@@ -1468,7 +1657,7 @@ def read_appetite(input_file: Path, cli_phases: int | None, cli_minutes: float |
     if input_file.is_file():
         for line in _read_lines(input_file)[0]:
             meta = _META.match(line)
-            if not meta or meta.group(1).lower() == "no-go":
+            if not meta or meta.group(1).lower() not in ("appetite", "appetite-override"):
                 continue
             appetite.history.append(f"{meta.group(1).lower()}: {meta.group(2)}")
             if meta.group(2).strip().lower() == "none":
@@ -1846,7 +2035,7 @@ application code, tests, or files under .phases/.
 
 
 def restore_meta_lines(input_file: Path, before: bytes) -> bool:
-    """Put back the appetite / appetite-override / no-go lines a plan edit changed.
+    """Put back the appetite / appetite-override / no-go / protected lines a plan edit changed.
 
     Those lines are the developer's budget and decisions; a plan-editing session must not
     re-bet on its own. Each original line goes back after the same number of ordinary
@@ -2358,7 +2547,9 @@ def run_phase(
             # A dry run implements nothing, so recording progress would make the
             # real run skip every phase — the opposite of what "dry" should mean.
             return True
-        report_changes(before, snapshot())
+        after = snapshot()
+        report_changes(before, after)
+        scope_check(phase, input_file, changed_paths(before, after) - suite_paths, log_path)
         if use_git:
             git_commit(phase.title)
         mark_done(phase)
@@ -2375,7 +2566,9 @@ def run_phase(
     # A failed phase usually still leaves partial edits behind — say what they
     # were, since without git there is nothing else to tell you.
     if not dry_run:
-        report_changes(before, snapshot())
+        after = snapshot()
+        report_changes(before, after)
+        scope_check(phase, input_file, changed_paths(before, after) - suite_paths, log_path)
     return False
 
 
@@ -2425,9 +2618,18 @@ def main() -> int:
         "shell for quick checks such as one test; not enforced read-only) or read-only (only "
         "Read, Glob, Grep — it cannot change anything). Env: RALPH_VERIFY_ACCESS",
     )
+    parser.add_argument(
+        "--scope-check", choices=["warn", "off"],
+        help="after each phase, warn about changed files that are protected or outside the "
+        "areas the phase names: warn (default) or off. Env: RALPH_SCOPE_CHECK",
+    )
     args = parser.parse_args()
 
-    global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS
+    global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS, SCOPE_CHECK
+    SCOPE_CHECK = args.scope_check or SCOPE_CHECK
+    if SCOPE_CHECK not in ("warn", "off"):
+        fail(f"Invalid RALPH_SCOPE_CHECK: '{SCOPE_CHECK}' — use warn or off.")
+        return 1
     VERIFY_MODE = "off" if args.no_verify else (args.verify or VERIFY_MODE)
     VERIFY_MODEL = args.verify_model or VERIFY_MODEL
     VERIFY_ACCESS = args.verify_access or VERIFY_ACCESS
@@ -2612,6 +2814,11 @@ def main() -> int:
             print(f"    {C.RED}{t}{C.OFF}")
         print()
         fail(f"Check the logs in {LOG_DIR}/")
+    if SCOPE_WARNINGS:
+        print()
+        warn(f"Scope warnings ({len(SCOPE_WARNINGS)}) — review these changes:")
+        for title, count in SCOPE_WARNINGS:
+            print(f"    {C.YELLOW}{title}: {count} file(s) protected or outside its areas{C.OFF}")
 
     print()
     log(f"Total duration: {format_duration(total_duration)}")

@@ -439,6 +439,21 @@ New in 0.7.5 — cost and tokens. Every Claude Code session ends with a `result`
 
 A session that reports no usage shows no cost, and nothing else changes. The appetite stays in phases and agent-minutes; cost is reported, not budgeted.
 
+New in 0.7.6 — scope check, a warning gate. After each phase, passed or failed, `ralph.py` compares the files the phase's sessions changed with two lists:
+
+- **Protected files**, which no phase should touch: `.env` and `.env.*` (but not `.env.example`, `.sample`, `.template`, `.dist`), `.claude/`, `.spec/` (except the plan being run), `CLAUDE.md` and `AGENTS.md`. Add your own with a line in the plan, outside the phases: `<!-- protected: migrations/ alembic.ini -->`; `<!-- protected: none -->` drops the defaults. A phase that names a protected path itself (the file, or a folder holding it) may change it.
+- **The areas the phase names**: the backticked paths on its `Files:` / `Arquivos:` / `Tests:` / `Testes:` / `Areas:` lines. `/plan`'s PHASES.md already has them per task; in an `/init` plan add `` · **Areas:** `src/pkg/search/`, `tests/search/` `` to a phase's Goal line. A named file opens its folder (siblings and tests next to it are in scope); a path ending in `/` is a folder; a file at the root opens only itself. A phase that names no areas is checked for protected files only.
+
+```
+[10:12:40]   scope check: WARNING — 2 file(s) this phase was not expected to change:
+    ! .env  (protected)
+    ! docs/notes.md  (outside the areas the phase names)
+[10:12:40]   areas the phase names: src/app/main.py, tests/test_main.py
+[10:12:40]   a warning, not a failure: review these changes before the next phase
+```
+
+The warning never fails a phase: gates 0–3 still decide. It is appended to the phase log (handy when Claude Desktop reads the logs) and repeated in the final report. The prompt's new `## Scope` section tells the session the same areas and protected files, and asks it to say why when it has to work outside them. `--scope-check off` (or `RALPH_SCOPE_CHECK=off`) turns it off.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

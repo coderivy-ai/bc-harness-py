@@ -974,6 +974,127 @@ class CostAndTokens(RalphCase):
         self.assertNotIn("$", proc.stdout, self.show(proc))
 
 
+class ScopeCheck(RalphCase):
+    """0.7.6: a warning gate for protected files and files outside the areas the phase names."""
+
+    AREAS = plan(
+        "## Phase 1: App\n\n- [ ] T01 — Build the app\n"
+        "      Arquivos: `src/app/main.py`\n"
+        "      Testes: `tests/test_main.py::test_runs` — it runs\n"
+    )
+
+    def test_a_protected_file_warns_but_the_phase_completes(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n"))
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a", ".env": "SECRET=1",
+                                                     ".env.example": "SECRET="}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("COMPLETE", proc.stdout, self.show(proc))
+        self.assertIn("scope check: WARNING — 1 file(s)", proc.stdout, self.show(proc))
+        self.assertIn("! .env  (protected)", proc.stdout, self.show(proc))
+        self.assertNotIn("! .env.example", proc.stdout, self.show(proc))
+        self.assertIn("Scope warnings (1)", proc.stdout, self.show(proc))
+        log = (self.proj / ".phases" / "logs" / "phase-01-setup.log").read_text(encoding="utf-8")
+        self.assertIn("[scope check] 1 file(s)", log)
+
+    def test_files_outside_the_named_areas_warn(self) -> None:
+        self.write("PLAN.md", self.AREAS)
+        self.need("src/app/main.py")
+        proc = self.run_ralph("PLAN.md", [{"write": {
+            "src/app/main.py": "x", "src/app/util.py": "y", "tests/conftest.py": "z", "docs/notes.md": "n",
+        }}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("! docs/notes.md  (outside the areas the phase names)", proc.stdout, self.show(proc))
+        self.assertIn("scope check: WARNING — 1 file(s)", proc.stdout, self.show(proc))
+        self.assertIn("areas the phase names: src/app/main.py, tests/test_main.py", proc.stdout)
+
+    def test_changes_inside_the_areas_pass_quietly(self) -> None:
+        self.write("PLAN.md", self.AREAS)
+        self.need("src/app/main.py")
+        proc = self.run_ralph("PLAN.md", [{"write": {"src/app/main.py": "x", "tests/test_main.py": "t"}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("scope check: every change is inside the phase's areas", proc.stdout, self.show(proc))
+        self.assertNotIn("Scope warnings", proc.stdout, self.show(proc))
+
+    def test_the_prompt_names_the_areas_and_the_protected_files(self) -> None:
+        self.write("PLAN.md", self.AREAS)
+        self.need("src/app/main.py")
+        self.run_ralph("PLAN.md", [{"write": {"src/app/main.py": "x"}}])
+        prompt = self.prompt(1)
+        self.assertIn("## Scope", prompt)
+        self.assertIn("This phase works in: `src/app/main.py`, `tests/test_main.py`", prompt)
+        self.assertIn("`.env`", prompt)
+
+    def test_the_plan_adds_protected_paths_without_touching_the_appetite(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+                   .replace("<!-- appetite: none -->", "<!-- appetite: none -->\n<!-- protected: migrations/ -->"))
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a", "migrations/001.sql": "--"}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("Appetite: none", proc.stdout, self.show(proc))
+        self.assertIn("! migrations/001.sql  (protected)", proc.stdout, self.show(proc))
+
+    def test_a_phase_that_names_a_protected_path_may_change_it(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Agents\n\n- [ ] T01 — Add the agent\n"
+                                   "  - **Files**: `.claude/agents/`\n"))
+        self.need(".claude/agents/test-runner.md")
+        proc = self.run_ralph("PLAN.md", [{"write": {".claude/agents/test-runner.md": "x"}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertNotIn("WARNING", proc.stdout, self.show(proc))
+
+    def test_a_failed_phase_is_checked_too(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n"))
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"CLAUDE.md": "changed"}}], "--no-verify")
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertIn("! CLAUDE.md  (protected)", proc.stdout, self.show(proc))
+
+    def test_off_turns_it_off(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n"))
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a", ".env": "S=1"}}], "--scope-check", "off")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertNotIn("scope check", proc.stdout, self.show(proc))
+        self.assertNotIn("## Scope", self.prompt(1))
+
+
+class ScopeAreas(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ralph = load_ralph()
+
+    def test_reads_plan_and_init_formats(self) -> None:
+        text = (
+            "**Goal:** x · **Depends on:** none · **Areas:** `src/pkg/search/`, `tests/search/` · **Covers:** `US-1`\n"
+            "- [ ] T01 — t\n      Arquivos: `./src/a.py`, `src/b.py`\n      Testes: `tests/test_a.py::test_x`\n"
+            "  - **Feature tests:** `test_name` → rule\n"
+            "  - **Files**: `pyproject.toml`\n"
+            "Read `docs/other.md` first.\n"
+            "```\nFiles: `inside/fence.py`\n```\n"
+        )
+        self.assertEqual(self.ralph.phase_areas(text),
+                         ["src/pkg/search/", "tests/search/", "src/a.py", "src/b.py",
+                          "tests/test_a.py", "pyproject.toml"])
+
+    def test_a_named_file_opens_its_folder_but_a_root_file_only_itself(self) -> None:
+        in_area = self.ralph.in_area
+        self.assertTrue(in_area("src/a/util.py", "src/a/main.py"))
+        self.assertTrue(in_area("src/a/sub/x.py", "src/a/"))
+        self.assertFalse(in_area("src/b/x.py", "src/a/main.py"))
+        self.assertTrue(in_area("pyproject.toml", "pyproject.toml"))
+        self.assertFalse(in_area("README.md", "pyproject.toml"))
+        self.assertTrue(in_area("src/a/x.py", "src/*/x.py"))
+
+    def test_protected_patterns(self) -> None:
+        prot = list(self.ralph.DEFAULT_PROTECTED)
+        is_p = self.ralph.is_protected
+        self.assertTrue(is_p(".env", prot))
+        self.assertTrue(is_p("deploy/.env.production", prot))
+        self.assertFalse(is_p(".env.example", prot))
+        self.assertTrue(is_p(".spec/init/SPEC.md", prot))
+        self.assertTrue(is_p(".claude/settings.json", prot))
+        self.assertFalse(is_p("docs/CLAUDE.md.bak", prot))
+
+
 class UsageFormat(unittest.TestCase):
     def setUp(self) -> None:
         self.ralph = load_ralph()

@@ -197,7 +197,7 @@ Write to `.spec/init/project-phases.md` (create the `.spec/init/` directories if
 
 ## Phase 1: <Foundation — Name>
 
-**Goal:** <one line.> · **Depends on:** <none / Phase N> · **Covers:** <stories/tables/workflows>
+**Goal:** <one line.> · **Depends on:** <none / Phase N> · **Covers:** <stories/tables/workflows> · **Areas:** <`folder/` or `path/file.ext`, backticked, comma-separated>
 
 ### Phase 1.1: <Sub-phase name>
 
@@ -230,6 +230,7 @@ Rules for the document:
 
 - **Title** = project name + `— Project Phases`.
 - **Line 5** is the appetite line — `<!-- appetite: none -->` when the developer chose no budget; `appetite-override` and `no-go` lines go directly under it, never inside a phase.
+- **Areas** on each phase's Goal line name the folders and files the phase is expected to change (its source package or module folders and their test folders), each in backticks, a folder ending in `/`. Derive them from the stack and layout in the project description. `ralph.py`'s scope check warns when a phase changes files outside them; a phase with no Areas is checked only for protected files.
 - **Line 3** is the machine-owned **input stamp**: `<!-- inputs: project-description.md@sha256:<12 chars> user-stories.md@sha256:<12 chars> database-schema.md@sha256:<12 chars> -->`, each checksum being `sha256sum <file> | cut -c1-12` over the files as read in step 1. Refresh it on **every** run, including re-run Edits — the chain status uses it to detect drift. Never preserve a stale stamp as a "developer edit".
 - Foundation phases come first; models are relationship-complete out of the foundation.
 - Every phase (parent + its sub-phases) fits one agent session (see Phase sizing).
