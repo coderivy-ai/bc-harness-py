@@ -462,6 +462,14 @@ New in 0.7.7 — `--strict-mcp`, off by default. Implementation sessions (and `[
 
 A `--mcp-config` file that does not exist stops the run before any session. The gate 3 verifier has always run strict, whatever this option says. Skills, subagents and hooks are not affected.
 
+New in 0.7.8 — `--model`. `--model opus` (or `sonnet`, or a full model id; `RALPH_MODEL` does the same) picks the model of the implementation sessions, their fix cycles and the `[c]hoose` sessions. Without it they use Claude Code's default, as before. The gate 3 verifier keeps its own `--verify-model` (default `sonnet`), so you can, for example, build on Opus and verify on Sonnet. The run's first lines name both:
+
+```
+[10:02:11] Model: opus (implementation) · sonnet (gate 3 verifier)
+```
+
+The phase's cost line (0.7.5) shows what the choice costs. An empty `RALPH_VERIFY_MODEL` now falls back to `sonnet` instead of passing an empty model.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

@@ -433,6 +433,14 @@ Novo na 0.7.7 — `--strict-mcp`, desligado por padrão. As sessões de implemen
 
 Um arquivo de `--mcp-config` que não existe para a execução antes de qualquer sessão. O verificador do gate 3 sempre rodou em modo estrito, independentemente desta opção. Skills, subagentes e hooks não são afetados.
 
+Novo na 0.7.8 — `--model`. `--model opus` (ou `sonnet`, ou um id completo de modelo; `RALPH_MODEL` faz o mesmo) escolhe o modelo das sessões de implementação, dos ciclos de correção e das sessões do `[c]hoose`. Sem ele, usam o padrão do Claude Code, como antes. O verificador do gate 3 mantém seu `--verify-model` (padrão `sonnet`), então dá para, por exemplo, construir no Opus e verificar no Sonnet. As primeiras linhas da execução nomeiam os dois:
+
+```
+[10:02:11] Model: opus (implementation) · sonnet (gate 3 verifier)
+```
+
+A linha de custo da fase (0.7.5) mostra quanto a escolha custa. Um `RALPH_VERIFY_MODEL` vazio agora volta para `sonnet` em vez de passar um modelo vazio.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

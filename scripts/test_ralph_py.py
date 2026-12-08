@@ -1109,6 +1109,53 @@ class StrictMcp(RalphCase):
         self.assertEqual(self.calls_made(), 0)
 
 
+class ImplementationModel(RalphCase):
+    """0.7.8: --model / RALPH_MODEL for implementation sessions and fix cycles; verifier unchanged."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+
+    def args(self, role: str, n: int = 1) -> list[str]:
+        return json.loads((self.state / f"{role}-args-{n}.json").read_text())
+
+    def model_of(self, role: str, n: int = 1) -> str | None:
+        a = self.args(role, n)
+        return a[a.index("--model") + 1] if "--model" in a else None
+
+    def run_one(self, calls: list[dict], *extra: str, env_extra: dict | None = None) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        env = {"RALPH_MODEL": "", "RALPH_VERIFY_MODEL": "", **(env_extra or {})}
+        return self.run_ralph("PLAN.md", calls, *extra, env_extra=env)
+
+    def test_no_model_flag_by_default(self) -> None:
+        proc = self.run_one([{"write": {"a.txt": "a"}}], "--verify", "always")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIsNone(self.model_of("impl"))
+        self.assertEqual(self.model_of("verify"), "sonnet")
+        self.assertIn("Model: Claude Code default (implementation) · sonnet (gate 3 verifier)", proc.stdout)
+
+    def test_model_reaches_every_attempt_but_not_the_verifier(self) -> None:
+        proc = self.run_one([{"write": {"b.txt": "x"}}, {"write": {"a.txt": "a"}}],
+                            "--model", "opus", "--verify", "always")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.model_of("impl", 1), "opus")
+        self.assertEqual(self.model_of("impl", 2), "opus")
+        self.assertEqual(self.model_of("verify"), "sonnet")
+        self.assertIn("Model: opus (implementation) · sonnet (gate 3 verifier)", proc.stdout)
+
+    def test_env_sets_it(self) -> None:
+        proc = self.run_one([{"write": {"a.txt": "a"}}], env_extra={"RALPH_MODEL": "claude-opus-5-5"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.model_of("impl"), "claude-opus-5-5")
+
+    def test_choose_sessions_get_it_too(self) -> None:
+        r = load_ralph()
+        r.MODEL = ""
+        self.assertEqual(r.session_model_args(), [])
+        r.MODEL = "opus"
+        self.assertEqual(r.session_model_args(), ["--model", "opus"])
+
+
 class SessionMcpArgs(unittest.TestCase):
     def setUp(self) -> None:
         self.ralph = load_ralph()

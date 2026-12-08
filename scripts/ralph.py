@@ -46,6 +46,10 @@ Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier i
 shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
 186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
 
+New in 0.7.8. --model (RALPH_MODEL) picks the model of the implementation sessions, their
+fix cycles and the [c]hoose sessions; without it they use Claude Code's default, as before.
+The verifier keeps --verify-model. The run's first lines name both models.
+
 New in 0.7.7. --strict-mcp (off by default; RALPH_STRICT_MCP=1): implementation and
 [c]hoose sessions run with --strict-mcp-config, so they load no MCP server, or only those of
 each --mcp-config FILE (repeatable; implies --strict-mcp). Without it they load every server
@@ -132,6 +136,7 @@ Usage:
     python ralph.py --verify always                  # gate 3 on every attempt
     python ralph.py --verify-access read-only        # verifier can only read files
     python ralph.py --scope-check off                # no scope warnings
+    python ralph.py --model opus                     # implementation sessions on Opus
     python ralph.py --strict-mcp                     # sessions load no MCP servers
     python ralph.py --mcp-config .mcp.json           # ... only the project's
 
@@ -185,7 +190,10 @@ ENGINE_TIMEOUT = float(os.environ.get("RALPH_ENGINE_TIMEOUT", str(2 * 3600)))
 # Gate 3 — the independent verifier (see gate3()). Each can be set on the command
 # line too: --verify / --no-verify, --verify-model, --verify-access.
 VERIFY_MODE = os.environ.get("RALPH_VERIFY", "auto")             # always | auto | off
-VERIFY_MODEL = os.environ.get("RALPH_VERIFY_MODEL", "sonnet")
+VERIFY_MODEL = os.environ.get("RALPH_VERIFY_MODEL", "").strip() or "sonnet"   # empty = the default
+# Model of the implementation sessions (fix cycles included) and the [c]hoose sessions
+# (0.7.8). Empty = no --model flag: Claude Code's own default, as before.
+MODEL = os.environ.get("RALPH_MODEL", "").strip()
 VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | off (--scope-check)
@@ -1041,6 +1049,11 @@ def verifier_args() -> list[str]:
     return ["--model", VERIFY_MODEL, "--strict-mcp-config", "--tools", ",".join(tools), *extra]
 
 
+def session_model_args() -> list[str]:
+    """--model for an implementation or [c]hoose session; nothing when no model was chosen."""
+    return ["--model", MODEL] if MODEL else []
+
+
 def session_mcp_args() -> list[str]:
     """MCP flags of an implementation or [c]hoose session: none unless --strict-mcp is on."""
     if not STRICT_MCP:
@@ -1092,7 +1105,7 @@ def run_engine(
         cmd += verifier_args()
     else:
         cmd.insert(1, "--dangerously-skip-permissions")
-        cmd += session_mcp_args()
+        cmd += session_model_args() + session_mcp_args()
 
     global ENGINE_SECONDS
     engine_started = time.time()
@@ -2119,7 +2132,7 @@ def _run_claude_text(prompt: str, read_only: bool, timeout: int = 1800) -> str |
         cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
     else:
         cmd.insert(1, "--dangerously-skip-permissions")
-    cmd += session_mcp_args()
+    cmd += session_model_args() + session_mcp_args()
     try:
         proc = subprocess.run(
             cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
@@ -2648,6 +2661,11 @@ def main() -> int:
     parser.add_argument("--no-verify", action="store_true", help="same as --verify off")
     parser.add_argument("--verify-model", help="verifier model (default: sonnet). Env: RALPH_VERIFY_MODEL")
     parser.add_argument(
+        "--model",
+        help="model of the implementation sessions, fix cycles and [c]hoose sessions, e.g. opus, "
+        "sonnet or a full model id (default: Claude Code's own default). Env: RALPH_MODEL",
+    )
+    parser.add_argument(
         "--verify-access", choices=["read-only", "shell"],
         help="what the verifier may use: shell (default: Read, Glob, Grep and a pre-approved "
         "shell for quick checks such as one test; not enforced read-only) or read-only (only "
@@ -2685,6 +2703,8 @@ def main() -> int:
         return 1
     VERIFY_MODE = "off" if args.no_verify else (args.verify or VERIFY_MODE)
     VERIFY_MODEL = args.verify_model or VERIFY_MODEL
+    global MODEL
+    MODEL = (args.model or MODEL).strip()
     VERIFY_ACCESS = args.verify_access or VERIFY_ACCESS
     if VERIFY_MODE not in ("always", "auto", "off"):
         fail(f"Invalid RALPH_VERIFY: '{VERIFY_MODE}' — use always, auto or off.")
@@ -2705,6 +2725,7 @@ def main() -> int:
             log(f"Using phase plan: {input_file}")
 
     use_git = preflight(args.engine, input_file, args.dry_run, args.no_git)
+    log(f"Model: {MODEL or 'Claude Code default'} (implementation) · {VERIFY_MODEL} (gate 3 verifier)")
     log(describe_mcp())
 
     # Gate 2's command, resolved once for the whole run.
