@@ -1058,6 +1058,70 @@ class ScopeCheck(RalphCase):
         self.assertNotIn("## Scope", self.prompt(1))
 
 
+class StrictMcp(RalphCase):
+    """0.7.7: --strict-mcp limits the implementation sessions' MCP servers; off by default."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+
+    def impl_args(self) -> list[str]:
+        return json.loads((self.state / "impl-args-1.json").read_text())
+
+    def run_one(self, *extra: str, env_extra: dict | None = None) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        env = {"RALPH_STRICT_MCP": "", **(env_extra or {})}   # independent of the caller's shell
+        return self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], *extra, env_extra=env)
+
+    def test_off_by_default(self) -> None:
+        proc = self.run_one("--verify", "always")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertNotIn("--strict-mcp-config", self.impl_args())
+        self.assertFalse(any(a.startswith("--mcp-config") for a in self.impl_args()))
+        self.assertIn("MCP: sessions load every MCP server", proc.stdout, self.show(proc))
+        verify = json.loads((self.state / "verify-args-1.json").read_text())
+        self.assertIn("--strict-mcp-config", verify)
+
+    def test_strict_loads_no_servers(self) -> None:
+        proc = self.run_one("--strict-mcp")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("--strict-mcp-config", self.impl_args())
+        self.assertFalse(any(a.startswith("--mcp-config") for a in self.impl_args()))
+        self.assertIn("MCP: strict — implementation sessions load no MCP servers", proc.stdout)
+
+    def test_mcp_config_implies_strict_and_is_passed(self) -> None:
+        self.write(".mcp.json", '{"mcpServers": {}}')
+        proc = self.run_one("--mcp-config", ".mcp.json")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        args = self.impl_args()
+        self.assertIn("--strict-mcp-config", args)
+        self.assertIn("--mcp-config=.mcp.json", args)
+        self.assertIn("only the servers in .mcp.json", proc.stdout, self.show(proc))
+
+    def test_env_turns_it_on(self) -> None:
+        proc = self.run_one(env_extra={"RALPH_STRICT_MCP": "1"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("--strict-mcp-config", self.impl_args())
+
+    def test_a_missing_config_stops_before_any_session(self) -> None:
+        proc = self.run_one("--mcp-config", "nope.json")
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertIn("no such file: nope.json", proc.stdout + proc.stderr)
+        self.assertEqual(self.calls_made(), 0)
+
+
+class SessionMcpArgs(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ralph = load_ralph()
+
+    def test_choose_sessions_share_the_flags(self) -> None:
+        r = self.ralph
+        r.STRICT_MCP, r.MCP_CONFIGS = False, []
+        self.assertEqual(r.session_mcp_args(), [])
+        r.STRICT_MCP, r.MCP_CONFIGS = True, ["a.json", "b.json"]
+        self.assertEqual(r.session_mcp_args(),
+                         ["--strict-mcp-config", "--mcp-config=a.json", "--mcp-config=b.json"])
+
+
 class ScopeAreas(unittest.TestCase):
     def setUp(self) -> None:
         self.ralph = load_ralph()

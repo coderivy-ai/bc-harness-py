@@ -46,6 +46,11 @@ Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier i
 shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
 186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
 
+New in 0.7.7. --strict-mcp (off by default; RALPH_STRICT_MCP=1): implementation and
+[c]hoose sessions run with --strict-mcp-config, so they load no MCP server, or only those of
+each --mcp-config FILE (repeatable; implies --strict-mcp). Without it they load every server
+you configured, as before. The verifier always ran strict. The run's first lines say which.
+
 New in 0.7.6. Scope check, a warning gate after each phase: changed files that are
 protected (.env, .env.*, .claude/, .spec/ except the plan, CLAUDE.md, AGENTS.md, plus the
 plan's `<!-- protected: ... -->` lines) or outside the areas the phase names (the backticked
@@ -127,6 +132,8 @@ Usage:
     python ralph.py --verify always                  # gate 3 on every attempt
     python ralph.py --verify-access read-only        # verifier can only read files
     python ralph.py --scope-check off                # no scope warnings
+    python ralph.py --strict-mcp                     # sessions load no MCP servers
+    python ralph.py --mcp-config .mcp.json           # ... only the project's
 
 After every phase it prints the files that were added, modified and removed, so
 you can see what the phase produced without needing git.
@@ -182,6 +189,12 @@ VERIFY_MODEL = os.environ.get("RALPH_VERIFY_MODEL", "sonnet")
 VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | off (--scope-check)
+# MCP surface of the implementation and [c]hoose sessions (0.7.7). Off by default: they load
+# every MCP server you have configured, as before. --strict-mcp (RALPH_STRICT_MCP=1) passes
+# --strict-mcp-config, so they load none, or only those of each --mcp-config file. The
+# verifier always runs with --strict-mcp-config.
+STRICT_MCP = os.environ.get("RALPH_STRICT_MCP", "") not in ("", "0")
+MCP_CONFIGS: list[str] = []
 
 # bc-harness's contract is `## Phase N: Title`. Earlier Beer-and-Code repos used
 # an em-dash, so both are accepted — but a heading that deviates further (wrong
@@ -1028,6 +1041,26 @@ def verifier_args() -> list[str]:
     return ["--model", VERIFY_MODEL, "--strict-mcp-config", "--tools", ",".join(tools), *extra]
 
 
+def session_mcp_args() -> list[str]:
+    """MCP flags of an implementation or [c]hoose session: none unless --strict-mcp is on."""
+    if not STRICT_MCP:
+        return []
+    args = ["--strict-mcp-config"]
+    for config in MCP_CONFIGS:
+        # One file per flag, as `--mcp-config=<file>`: the option is variadic, and the
+        # `=` form keeps it from swallowing whatever argument follows.
+        args.append(f"--mcp-config={config}")
+    return args
+
+
+def describe_mcp() -> str:
+    if not STRICT_MCP:
+        return "MCP: sessions load every MCP server you have configured (--strict-mcp limits them)"
+    if not MCP_CONFIGS:
+        return "MCP: strict — implementation sessions load no MCP servers"
+    return "MCP: strict — implementation sessions load only the servers in " + ", ".join(MCP_CONFIGS)
+
+
 def run_engine(
     engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None,
     role: str = "impl",
@@ -1059,6 +1092,7 @@ def run_engine(
         cmd += verifier_args()
     else:
         cmd.insert(1, "--dangerously-skip-permissions")
+        cmd += session_mcp_args()
 
     global ENGINE_SECONDS
     engine_started = time.time()
@@ -2085,6 +2119,7 @@ def _run_claude_text(prompt: str, read_only: bool, timeout: int = 1800) -> str |
         cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
     else:
         cmd.insert(1, "--dangerously-skip-permissions")
+    cmd += session_mcp_args()
     try:
         proc = subprocess.run(
             cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
@@ -2623,10 +2658,28 @@ def main() -> int:
         help="after each phase, warn about changed files that are protected or outside the "
         "areas the phase names: warn (default) or off. Env: RALPH_SCOPE_CHECK",
     )
+    parser.add_argument(
+        "--strict-mcp", action="store_true",
+        help="implementation and [c]hoose sessions load no MCP servers (--strict-mcp-config), or "
+        "only those of --mcp-config. Off by default: they load every server you configured. "
+        "Env: RALPH_STRICT_MCP=1",
+    )
+    parser.add_argument(
+        "--mcp-config", action="append", default=[], metavar="FILE",
+        help="with --strict-mcp (implies it): MCP servers the sessions may load, from this JSON "
+        "file (e.g. the project's .mcp.json). Repeatable",
+    )
     args = parser.parse_args()
 
     global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS, SCOPE_CHECK
     SCOPE_CHECK = args.scope_check or SCOPE_CHECK
+    global STRICT_MCP, MCP_CONFIGS
+    STRICT_MCP = STRICT_MCP or args.strict_mcp or bool(args.mcp_config)
+    MCP_CONFIGS = list(args.mcp_config)
+    missing = [c for c in MCP_CONFIGS if not Path(c).is_file()]
+    if missing:
+        fail(f"--mcp-config: no such file: {', '.join(missing)}")
+        return 1
     if SCOPE_CHECK not in ("warn", "off"):
         fail(f"Invalid RALPH_SCOPE_CHECK: '{SCOPE_CHECK}' — use warn or off.")
         return 1
@@ -2652,6 +2705,7 @@ def main() -> int:
             log(f"Using phase plan: {input_file}")
 
     use_git = preflight(args.engine, input_file, args.dry_run, args.no_git)
+    log(describe_mcp())
 
     # Gate 2's command, resolved once for the whole run.
     if args.test_cmd:

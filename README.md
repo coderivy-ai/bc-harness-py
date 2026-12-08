@@ -454,6 +454,14 @@ New in 0.7.6 — scope check, a warning gate. After each phase, passed or failed
 
 The warning never fails a phase: gates 0–3 still decide. It is appended to the phase log (handy when Claude Desktop reads the logs) and repeated in the final report. The prompt's new `## Scope` section tells the session the same areas and protected files, and asks it to say why when it has to work outside them. `--scope-check off` (or `RALPH_SCOPE_CHECK=off`) turns it off.
 
+New in 0.7.7 — `--strict-mcp`, off by default. Implementation sessions (and `[c]hoose` sessions) normally load every MCP server you have configured, in your user settings, your plugins and the project, so an agent building a phase can also reach GitHub, a docs site or a database through them. `--strict-mcp` runs those sessions with Claude Code's `--strict-mcp-config`, so they load no MCP server; add `--mcp-config FILE` (repeatable, implies `--strict-mcp`) to allow only the servers in that file, for example the project's `.mcp.json`. `RALPH_STRICT_MCP=1` does the same as `--strict-mcp`. The run's first lines say which applies:
+
+```
+[10:02:11] MCP: strict — implementation sessions load only the servers in .mcp.json
+```
+
+A `--mcp-config` file that does not exist stops the run before any session. The gate 3 verifier has always run strict, whatever this option says. Skills, subagents and hooks are not affected.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)
