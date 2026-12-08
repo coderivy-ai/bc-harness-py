@@ -46,6 +46,13 @@ Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier i
 shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
 186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
 
+New in 0.9.0. Gate 2b, named tests: after the suite passes, ralph checks that every test
+the phase names for a pending task exists — each `test_x` on a Feature tests / Tests /
+Testes line or under it (`def test_x` in Python, the name as a word in other languages),
+and each named test file. --test-names fix (default; RALPH_TEST_NAMES) turns a missing
+test into a fix cycle that lists it; warn reports it and goes on; off skips the check.
+The prompt now asks the agent to name every test exactly as the phase lists it.
+
 New in 0.8.0. Session summary: `python ralph.py --summary [N]` reads the event streams of the
 latest run (.phases/logs/*.jsonl) and prints, per phase and session, the outcome, time, turns,
 cost and tokens, tools, files edited, test runs, failed shell commands, RALPH-TASK / FIX /
@@ -116,6 +123,7 @@ Gates implemented here:
     2. the project's test suite, run BY THIS SCRIPT rather than inside the
        agent's session — the gate that catches an agent reporting green after
        running a different command than the project actually uses
+   2b. (since 0.9.0) every test the phase names exists, by name (--test-names)
     3. (since 0.7.0) an independent verifier session that reads the code and
        rules on every `- [ ]`/`- [x]` task: TASK <n>: DONE|INCOMPLETE. Any
        INCOMPLETE, or a task without a verdict, starts a fix cycle that carries
@@ -740,6 +748,162 @@ def scope_prompt(phase: Phase, input_file: Path) -> str:
     return text
 
 
+# ---------------------------------------------------------------------------
+# Named tests (0.9.0) — gate 2b. The plan names the tests each task needs:
+# `/init` plans on a **Feature tests:** line and the bullets under it, `/plan`'s
+# PHASES.md on a `Testes:` / `Tests:` line, sometimes as `tests/x.py::test_name`.
+# A green suite cannot show that a named test was never written, so after gate 2
+# ralph searches the project's test files for each name (`def test_x` in Python,
+# the name as a word elsewhere) and checks each named test file exists. Only
+# pending `- [ ]` tasks are checked. --test-names fix (default) turns a missing
+# test into a fix cycle that lists it; warn only reports it; off skips the check.
+# ---------------------------------------------------------------------------
+
+TEST_NAMES = os.environ.get("RALPH_TEST_NAMES", "fix").strip() or "fix"   # fix | warn | off
+TEST_NAME_WARNINGS: list[tuple[str, int]] = []   # (phase title, missing), for the final report
+_TESTS_LABEL = re.compile(r"(?:^|[\s*·(-])(?:feature tests|tests|testes)\s*\**\s*:", re.IGNORECASE)
+# A test name, backticked or not — but not the `test_x` inside a path such as `tests/test_x.py`.
+_TEST_NAME = re.compile(r"(?<![\w/.\-])test_\w+(?![\w.(/\-])")
+_TEST_EXTS = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".php", ".go", ".rb", ".rs", ".java", ".kt"}
+_TEST_DIRS = {"tests", "test", "__tests__", "spec", "specs"}
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def named_tests(phase_text: str) -> list[tuple[int, str, list[str], list[str]]]:
+    """(n, title, test names, test file paths) for each pending task that names tests.
+
+    n counts the pending `- [ ]` items, as RALPH-TASK does. Names and paths come from
+    the backticked tokens on a tests line and the lines indented under it.
+    """
+    out: list[tuple[int, str, list[str], list[str]]] = []
+    n = 0
+    current: list | None = None
+    task_indent = 0
+    label_indent: int | None = None
+    in_fence = False
+    for line in phase_text.splitlines():
+        if FENCE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        mark = _TASK.match(line)
+        if mark or line.startswith("#") or (current is not None and line.strip()
+                                            and _indent(line) <= task_indent and not line.lstrip().startswith(("-", "*"))):
+            if current is not None and (current[2] or current[3]):
+                out.append((current[0], current[1], current[2], current[3]))
+            current, label_indent = None, None
+            if mark and mark.group(1) == " ":
+                n += 1
+                raw = _TASK_ITEM.match(line)
+                current = [n, _clean_title(raw.group(1)) if raw else f"task {n}", [], []]
+                task_indent = _indent(line)
+            continue
+        if current is None:
+            continue
+        label = _TESTS_LABEL.search(line)
+        if label:
+            label_indent = _indent(line)
+            text = line[label.end():]
+        elif label_indent is not None and (not line.strip() or _indent(line) > label_indent):
+            text = line
+        else:
+            label_indent = None
+            continue
+        for name in _TEST_NAME.findall(text):
+            if name not in current[2]:
+                current[2].append(name)
+        for token in _BACKTICK.findall(text):
+            path, _, name = token.partition("::")
+            if name or "/" in path or "." in path:
+                cleaned = _clean_area(path)
+                # A test file: test-named, with a source extension (not `@pytest.mark.models`).
+                if cleaned and "test" in PurePosixPath(cleaned).name.lower() \
+                        and PurePosixPath(cleaned).suffix in _TEST_EXTS and cleaned not in current[3]:
+                    current[3].append(cleaned)
+    if current is not None and (current[2] or current[3]):
+        out.append((current[0], current[1], current[2], current[3]))
+    return out
+
+
+def _test_files(root: Path = Path(".")) -> list[Path]:
+    """The project's test files: test-named files, and every source file under a tests folder."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SNAPSHOT_SKIP]
+        in_tests = any(part.lower() in _TEST_DIRS for part in Path(dirpath).parts)
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.suffix not in _TEST_EXTS:
+                continue
+            if in_tests or "test" in name.lower() or "spec" in name.lower():
+                found.append(path)
+    return found
+
+
+def missing_tests(phase_text: str) -> list[tuple[int, str, str]]:
+    """(task n, task title, what is missing) for every named test or test file not in the project."""
+    tasks = named_tests(phase_text)
+    if not tasks:
+        return []
+    sources = {}
+    for path in _test_files():
+        try:
+            sources[path] = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+    missing = []
+    for n, title, names, paths in tasks:
+        for name in names:
+            py_def = re.compile(rf"^\s*(?:async\s+)?def\s+{re.escape(name)}\s*\(", re.MULTILINE)
+            word = re.compile(rf"\b{re.escape(name)}\b")
+            if not any((py_def if p.suffix == ".py" else word).search(text) for p, text in sources.items()):
+                missing.append((n, title, f"test `{name}`"))
+        for path in paths:
+            if not Path(path).is_file():
+                missing.append((n, title, f"test file `{path}`"))
+    return missing
+
+
+def check_named_tests(phase: Phase, log_path: Path) -> tuple[bool, str]:
+    """Gate 2b. (passed, fix-cycle cause). With --test-names warn a miss is reported and passes."""
+    if TEST_NAMES == "off":
+        return True, ""
+    text = phase.path.read_text(encoding="utf-8", errors="replace")
+    named = sum(len(names) + len(paths) for _, _, names, paths in named_tests(text))
+    if not named:
+        return True, ""
+    missing = missing_tests(text)
+    if not missing:
+        success(f"  gate 2b PASSED — all {named} test(s) the plan names exist")
+        return True, ""
+    lines = [f"  - {what} (task {n}: {title})" for n, title, what in missing]
+    try:
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n[gate 2b] {len(missing)} of {named} named test(s) not found:\n" + "\n".join(lines) + "\n")
+    except OSError:
+        pass
+    if TEST_NAMES == "warn":
+        warn(f"  gate 2b: WARNING — {len(missing)} of {named} test(s) the plan names do not exist:")
+        for line in lines:
+            print(f"  {C.YELLOW}{line}{C.OFF}")
+        TEST_NAME_WARNINGS.append((phase.title, len(missing)))
+        return True, ""
+    fail(f"  gate 2b FAILED — {len(missing)} of {named} test(s) the plan names do not exist:")
+    for line in lines:
+        print(f"  {C.RED}{line}{C.OFF}")
+    cause = (
+        "The phase names tests that do not exist in the code (searched by the orchestrator in the "
+        "project's test files, by exact name):\n" + "\n".join(lines) + "\n\n"
+        "Write them, with exactly these names and the assertions the phase describes, then run the "
+        "suite. If a test exists under another name, rename it to the plan's name."
+    )
+    return False, cause
+
+
 def slugify(title: str) -> str:
     """'Phase 1 — Foundation & Database' -> 'phase-01-foundation-database'."""
     slug = title.lower()
@@ -951,6 +1115,8 @@ Rules:
 - Do not skip any item marked with [ ]
 - Items marked [-] were cut from scope by the developer: do not implement them
 - Test fixtures must create all their own dependencies, not assume prior state
+- Name every test exactly as the phase lists it: the orchestrator checks that each
+  named test exists, by name, after the suite passes
 - At the end, use the test-runner subagent to validate that the whole suite passes
 
 The orchestrator re-runs the suite itself after you finish, outside this
@@ -2797,6 +2963,14 @@ def run_phase(
             summary, _ = summarize_tests(tail)
             gate2 = f"green — `{' '.join(test_cmd)}` passed" + (f" ({summary})" if summary != "finished" else "")
 
+        # Gate 2b — every test the plan names exists (0.9.0). A green suite cannot show
+        # that a named test was never written.
+        names_ok, cause = check_named_tests(phase, log_path)
+        if not names_ok:
+            if attempt <= MAX_RETRIES:
+                prompt_path = build_retry_prompt(phase, input_file, cause)
+            continue
+
         # Gate 3 — an independent verifier reads the code, task by task.
         passed3, cause, gave_up_on_limit = gate3(
             phase, attempt, wrote_code, test_cmd is not None, gate2, input_file, engine, failed_earlier
@@ -2931,6 +3105,12 @@ def main() -> int:
         "file (e.g. the project's .mcp.json). Repeatable",
     )
     parser.add_argument(
+        "--test-names", choices=["fix", "warn", "off"],
+        help="gate 2b, after the suite: every test the phase names must exist. fix (default: a "
+        "missing test starts a fix cycle that lists it), warn (report it, go on) or off. "
+        "Env: RALPH_TEST_NAMES",
+    )
+    parser.add_argument(
         "--summary", nargs="?", const="", metavar="N",
         help="summarize the sessions of the latest run from .phases/logs/*.jsonl (every phase, or "
         "just phase N), print it, write .phases/summary.md, and exit. Runs no session",
@@ -2941,6 +3121,11 @@ def main() -> int:
 
     global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS, SCOPE_CHECK
     SCOPE_CHECK = args.scope_check or SCOPE_CHECK
+    global TEST_NAMES
+    TEST_NAMES = args.test_names or TEST_NAMES
+    if TEST_NAMES not in ("fix", "warn", "off"):
+        fail(f"Invalid RALPH_TEST_NAMES: '{TEST_NAMES}' — use fix, warn or off.")
+        return 1
     global STRICT_MCP, MCP_CONFIGS
     STRICT_MCP = STRICT_MCP or args.strict_mcp or bool(args.mcp_config)
     MCP_CONFIGS = list(args.mcp_config)
@@ -3139,6 +3324,11 @@ def main() -> int:
             print(f"    {C.RED}{t}{C.OFF}")
         print()
         fail(f"Check the logs in {LOG_DIR}/")
+    if TEST_NAME_WARNINGS:
+        print()
+        warn(f"Named tests missing ({len(TEST_NAME_WARNINGS)} phase(s)) — --test-names warn let them pass:")
+        for title, count in TEST_NAME_WARNINGS:
+            print(f"    {C.YELLOW}{title}: {count} named test(s) not found{C.OFF}")
     if SCOPE_WARNINGS:
         print()
         warn(f"Scope warnings ({len(SCOPE_WARNINGS)}) — review these changes:")

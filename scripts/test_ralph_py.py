@@ -1005,6 +1005,7 @@ class ScopeCheck(RalphCase):
         self.need("src/app/main.py")
         proc = self.run_ralph("PLAN.md", [{"write": {
             "src/app/main.py": "x", "src/app/util.py": "y", "tests/conftest.py": "z", "docs/notes.md": "n",
+            "tests/test_main.py": "def test_runs():\n    pass\n",
         }}])
         self.assertEqual(proc.returncode, 0, self.show(proc))
         self.assertIn("! docs/notes.md  (outside the areas the phase names)", proc.stdout, self.show(proc))
@@ -1014,7 +1015,7 @@ class ScopeCheck(RalphCase):
     def test_changes_inside_the_areas_pass_quietly(self) -> None:
         self.write("PLAN.md", self.AREAS)
         self.need("src/app/main.py")
-        proc = self.run_ralph("PLAN.md", [{"write": {"src/app/main.py": "x", "tests/test_main.py": "t"}}])
+        proc = self.run_ralph("PLAN.md", [{"write": {"src/app/main.py": "x", "tests/test_main.py": "def test_runs():\n    pass\n"}}])
         self.assertEqual(proc.returncode, 0, self.show(proc))
         self.assertIn("scope check: every change is inside the phase's areas", proc.stdout, self.show(proc))
         self.assertNotIn("Scope warnings", proc.stdout, self.show(proc))
@@ -1261,6 +1262,95 @@ class SessionMcpArgs(unittest.TestCase):
         r.STRICT_MCP, r.MCP_CONFIGS = True, ["a.json", "b.json"]
         self.assertEqual(r.session_mcp_args(),
                          ["--strict-mcp-config", "--mcp-config=a.json", "--mcp-config=b.json"])
+
+
+class NamedTests(RalphCase):
+    """0.9.0: gate 2b — every test the phase names for a pending task must exist."""
+
+    PLAN = plan(
+        "## Phase 1: Rules\n\n"
+        "- [ ] **Task:** Reject a duplicate version\n"
+        "  - **Acceptance criteria:**\n"
+        "    - a duplicate fails\n"
+        "  - **Feature tests:**\n"
+        "    - `test_version_unique`: a duplicate `version_number` fails.\n"
+        "    - test_version_listed: bare names count too\n"
+        "  - **Traces:** US-1\n"
+        "- [x] **Task:** Done earlier\n"
+        "  - **Feature tests:** `test_old_thing`\n"
+    )
+    GOOD = "def test_version_unique():\n    pass\n\n\nasync def test_version_listed():\n    pass\n"
+
+    def run_with(self, calls: list[dict], *extra: str) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", self.PLAN)
+        self.need("src.txt")
+        return self.run_ralph("PLAN.md", calls, *extra, env_extra={"RALPH_TEST_NAMES": ""})
+
+    def test_all_named_tests_exist(self) -> None:
+        proc = self.run_with([{"write": {"src.txt": "x", "tests/test_rules.py": self.GOOD}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("gate 2b PASSED — all 2 test(s) the plan names exist", proc.stdout, self.show(proc))
+        self.assertEqual(self.calls_made(), 1)
+
+    def test_a_missing_test_starts_a_fix_cycle_that_names_it(self) -> None:
+        first = {"write": {"src.txt": "x", "tests/test_rules.py": "def test_version_unique():\n    pass\n"}}
+        second = {"write": {"tests/test_rules.py": self.GOOD}}
+        proc = self.run_with([first, second])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("gate 2b FAILED — 1 of 2 test(s) the plan names do not exist", proc.stdout, self.show(proc))
+        self.assertIn("test `test_version_listed` (task 1: Reject a duplicate version)", proc.stdout)
+        self.assertEqual(self.calls_made(), 2)
+        retry = self.prompt(2)
+        self.assertIn("This is a fix cycle", retry)
+        self.assertIn("test `test_version_listed`", retry)
+        self.assertIn("rename it to the plan's name", retry)
+        log = (self.proj / ".phases" / "logs" / "phase-01-rules.log").read_text(encoding="utf-8")
+        self.assertIn("COMPLETE", proc.stdout)
+        self.assertNotIn("test_old_thing", proc.stdout)   # [x] tasks are not checked
+        self.assertIsInstance(log, str)
+
+    def test_still_missing_after_the_retries_fails_the_phase(self) -> None:
+        proc = self.run_with([{"write": {"src.txt": "x"}}], "--no-verify")
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertIn("FAILED after 3 attempts", proc.stdout, self.show(proc))
+        self.assertEqual(self.calls_made(), 3)
+
+    def test_warn_reports_and_goes_on(self) -> None:
+        proc = self.run_with([{"write": {"src.txt": "x"}}], "--test-names", "warn")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("gate 2b: WARNING — 2 of 2 test(s)", proc.stdout, self.show(proc))
+        self.assertIn("Named tests missing (1 phase(s))", proc.stdout, self.show(proc))
+        self.assertEqual(self.calls_made(), 1)
+
+    def test_off_skips_it(self) -> None:
+        proc = self.run_with([{"write": {"src.txt": "x"}}], "--test-names", "off")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertNotIn("gate 2b", proc.stdout, self.show(proc))
+
+    def test_the_prompt_asks_for_the_plans_names(self) -> None:
+        self.run_with([{"write": {"src.txt": "x", "tests/test_rules.py": self.GOOD}}])
+        self.assertIn("Name every test exactly as the phase lists it", self.prompt(1))
+
+
+class NamedTestsParsing(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ralph = load_ralph()
+
+    def test_plan_format_with_paths(self) -> None:
+        text = ("- [ ] T01 — Build it\n      Arquivos: `src/a.py`\n"
+                "      Testes: `tests/test_a.py::test_builds` — it builds\n"
+                "- [ ] T02 — Other\n      Testes: `tests/test_b.py` — file only\n"
+                "- [-] T03 — Cut\n      Testes: `tests/test_c.py::test_cut`\n")
+        self.assertEqual(self.ralph.named_tests(text), [
+            (1, "T01 — Build it", ["test_builds"], ["tests/test_a.py"]),
+            (2, "T02 — Other", [], ["tests/test_b.py"]),
+        ])
+
+    def test_names_inside_paths_and_prose_outside_tests_lines_are_ignored(self) -> None:
+        text = ("- [ ] **Task:** Write `tests/test_x.py` helpers using the `test_db` fixture\n"
+                "  - **Acceptance criteria:** see test_y\n"
+                "  - **Feature tests:** marked `@pytest.mark.models`\n")
+        self.assertEqual(self.ralph.named_tests(text), [])
 
 
 class ScopeAreas(unittest.TestCase):

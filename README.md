@@ -490,6 +490,20 @@ For each session: its outcome (`success` or the error), time, turns and cost; th
 
 The `.jsonl` used to be overwritten by every attempt, so a fix cycle erased the session before it. Each session now appends to it after a `{"type": "ralph_session", ...}` line, so all attempts are kept. The logs cover the latest run only: ralph clears `.phases/logs/` when a run starts, so with `--step` run the summary before the next step. The final report reminds you of the command.
 
+New in 0.9.0 — gate 2b, named tests. A green suite cannot show that a test the plan asked for was never written: a test that does not exist cannot fail. So after gate 2 passes, `ralph.py` checks that every test the phase names for a pending `- [ ]` task exists:
+
+- **Names:** each `test_…` on a task's `Feature tests:` / `Tests:` / `Testes:` line and the lines indented under it. In Python it looks for `def test_…(` in the project's test files; in other languages, for the name as a word.
+- **Files:** each named test file, such as `/plan`'s `tests/test_x.py::test_name`, must exist.
+
+```
+[11:20:04]   gate 2b FAILED — 1 of 5 test(s) the plan names do not exist:
+    - test `test_version_listed` (task 1: Reject a duplicate version)
+```
+
+`--test-names fix` (the default) turns a miss into a fix cycle: the next attempt's prompt lists the missing tests and asks the agent to write them under exactly those names, or to rename a test that exists under another name. If they are still missing after the retries, the phase fails and stays pending, as with a red suite. `--test-names warn` reports the miss (also in the phase log and the final report) and goes on to gate 3; `off` skips the check. `RALPH_TEST_NAMES` does the same. The phase prompt now asks the agent to name every test exactly as the phase lists it, and `/init:project-phases` writes test names in backticks.
+
+The check is by exact name: it proves a test exists, not that it asserts the right thing; that stays with gate 3 and your review. Tasks already marked `[x]` and cut tasks `[-]` are not checked.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

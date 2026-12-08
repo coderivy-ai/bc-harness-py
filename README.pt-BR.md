@@ -461,6 +461,20 @@ Para cada sessão: o resultado (`success` ou o erro), tempo, turnos e custo; as 
 
 O `.jsonl` era sobrescrito a cada tentativa, então um ciclo de correção apagava a sessão anterior. Agora cada sessão é acrescentada a ele depois de uma linha `{"type": "ralph_session", ...}`, e todas as tentativas ficam guardadas. Os logs cobrem só a última execução: o ralph limpa `.phases/logs/` quando uma execução começa, então com `--step` rode o resumo antes do próximo passo. O relatório final lembra o comando.
 
+Novo na 0.9.0 — gate 2b, testes nomeados. Uma suíte verde não mostra que um teste pedido pelo plano nunca foi escrito: um teste que não existe não falha. Por isso, depois que o gate 2 passa, o `ralph.py` verifica se cada teste que a fase nomeia para uma tarefa pendente `- [ ]` existe:
+
+- **Nomes:** cada `test_…` na linha `Feature tests:` / `Tests:` / `Testes:` da tarefa e nas linhas indentadas abaixo dela. Em Python, procura `def test_…(` nos arquivos de teste do projeto; em outras linguagens, o nome como palavra.
+- **Arquivos:** cada arquivo de teste citado, como `tests/test_x.py::test_name` do `/plan`, precisa existir.
+
+```
+[11:20:04]   gate 2b FAILED — 1 of 5 test(s) the plan names do not exist:
+    - test `test_version_listed` (task 1: Reject a duplicate version)
+```
+
+`--test-names fix` (o padrão) transforma a falta num ciclo de correção: o prompt da próxima tentativa lista os testes que faltam e pede que o agente os escreva com exatamente esses nomes, ou renomeie um teste que exista com outro nome. Se continuarem faltando depois das novas tentativas, a fase falha e fica pendente, como com uma suíte vermelha. `--test-names warn` informa a falta (também no log da fase e no relatório final) e segue para o gate 3; `off` desliga a verificação. `RALPH_TEST_NAMES` faz o mesmo. O prompt da fase agora pede que o agente nomeie cada teste exatamente como a fase lista, e o `/init:project-phases` escreve os nomes de teste entre crases.
+
+A verificação é por nome exato: prova que o teste existe, não que ele verifica a coisa certa; isso continua com o gate 3 e a sua revisão. Tarefas já marcadas `[x]` e tarefas cortadas `[-]` não são verificadas.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

@@ -205,7 +205,7 @@ Write to `.spec/init/project-phases.md` (create the `.spec/init/` directories if
   - **Acceptance criteria:**
     - <concrete, validatable condition>
     - ...
-  - **Feature tests:** <test name → what business rule it asserts> *(omit for frontend-only tasks)*
+  - **Feature tests:** <`test_name` in backticks → what business rule it asserts; one per line> *(omit for frontend-only tasks; ralph checks that each named test exists, by this exact name)*
   - **Design ref:** <path under .spec/init/design/> *(only for screen/component tasks)*
   - **Traces:** <US-x.y / table / workflow>
   - **Layers:** <Lnn, Lnn> *(only for tasks that realise a production layer)*

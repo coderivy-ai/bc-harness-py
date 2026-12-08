@@ -1,6 +1,6 @@
 # Handoff — bc-harness-py plugin, its tutorials and workshop material
 
-Written 2026-12-03 from the files on disk; last updated 2026-12-08 (plugin 0.8.0). Primary reader: a fresh Claude session.
+Written 2026-12-03 from the files on disk; last updated 2026-12-08 (plugin 0.9.0). Primary reader: a fresh Claude session.
 
 ## 1. How to use this file
 
@@ -14,10 +14,10 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-08 (plugin 0.8.0
 - **Plugin tests.** There's no venv in the plugin folder, so borrow search_project's interpreter:
   ```bash
   cd "GitHub/beer-and-code-harness-python/scripts"
-  ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 96 passed, 1 skipped (2026-12-08)
+  ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 104 passed, 1 skipped (2026-12-08)
   bash test-venv-guard.sh ; bash test-ralph.sh ; bash check-shell.sh
   ```
-- **Installed plugin:** `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/` (0.8.0 is in the source; the user reinstalls to get it).
+- **Installed plugin:** `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/` (0.9.0 is in the source; the user reinstalls to get it).
   - Users run ralph from there:
     ```bash
     .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/scripts/ralph.py" --step --input <PHASES.md>
@@ -53,6 +53,7 @@ search_project is the real project the harness is exercised on.
 | `--strict-mcp` (off by default; `RALPH_STRICT_MCP=1`): implementation and `[c]hoose` sessions get `--strict-mcp-config` (`session_mcp_args`); `--mcp-config FILE` (repeatable, implies strict, passed as `--mcp-config=FILE` because the Claude Code option is variadic; checked against 2.1.332) allows only that file's servers; a missing file stops the run; `describe_mcp` logs which applies. Verifier unchanged (always strict) | 0.7.7 (2026-12-08) |
 | `--model` / `RALPH_MODEL` (`session_model_args`): model of implementation sessions, fix cycles and `[c]hoose` sessions; none = Claude Code default; verifier keeps `--verify-model`; startup line `Model: … (implementation) · … (gate 3 verifier)`. Empty `RALPH_VERIFY_MODEL` now falls back to sonnet | 0.7.8 (2026-12-08) |
 | Session summary: `--summary [N]` (`build_summary`, `_summarize_events`, `SessionSummary`) prints per phase and session the outcome, time, turns, cost, tools, files edited, test runs, failed shell commands, RALPH-* lines, verifier verdicts and reply start; writes `.phases/summary.md`. The `.jsonl` is now appended per session after a `ralph_session` marker (fix cycles no longer overwrite). Final report points to the command. Checked on search_project's Phase 5 log | 0.8.0 (2026-12-08) |
+| Gate 2b, named tests (`named_tests`, `missing_tests`, `check_named_tests`): after gate 2, every `test_…` on a pending task's Feature tests/Tests/Testes line (and lines under it) must exist (`def name(` in .py, word elsewhere), and every named test file. `--test-names fix` (default, user's choice) = fix cycle listing the misses; `warn`; `off`; `RALPH_TEST_NAMES`. Prompt asks for the plan's exact names; `/init:project-phases` template backticks names. Real-data check on search_project: recent plans 0 missing (query-age 0/20, query-gender 0/18); older plans show drift where code later changed (init plan 83/302, e.g. the HTTP API phases replaced by the in-process library) | 0.9.0 (2026-12-08) |
 | meta-harness tutorial updated for 0.7.0–0.7.4, plus the "two windows" section | 2026-11-30 |
 | Workshop guide (docx/pdf, 12 pp) and deck (26 slides, Coder Ivy brand template) for 0.7.4, plus the two-window routine | 2026-11-30 |
 | READMEs (EN and pt-BR): "Two windows" subsection in Workflow overview | 2026-11-30 |
@@ -131,9 +132,9 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 
 | File | Purpose |
 |---|---|
-| `scripts/ralph.py` | phase loop, 0.8.0: `SessionSummary`, `_summarize_events`, `build_summary`, `print_summary`; 0.7.8: `MODEL`, `session_model_args`; 0.7.7: `session_mcp_args`, `describe_mcp`; 0.7.6: `phase_areas`, `read_protected`, `scope_findings`, `scope_check`, `scope_prompt` (scope check); 0.7.5: `Usage`, `parse_json_reply`, `engine_mark`/`record_engine_time` (cost and tokens); 0.7.4 `restore_meta_lines` |
-| `scripts/test_ralph_py.py` | red/green suite with a fake claude (96 passed, 1 skipped); `SessionSummaryCommand` is 0.8.0 (the fake engine takes `events`); `ImplementationModel` is 0.7.8; `StrictMcp`, `SessionMcpArgs` are 0.7.7; `ScopeCheck`, `ScopeAreas` are 0.7.6; `CostAndTokens`, `UsageFormat` are 0.7.5 |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.8.0 |
+| `scripts/ralph.py` | phase loop, 0.9.0: `named_tests`, `missing_tests`, `check_named_tests` (gate 2b); 0.8.0: `SessionSummary`, `_summarize_events`, `build_summary`, `print_summary`; 0.7.8: `MODEL`, `session_model_args`; 0.7.7: `session_mcp_args`, `describe_mcp`; 0.7.6: `phase_areas`, `read_protected`, `scope_findings`, `scope_check`, `scope_prompt` (scope check); 0.7.5: `Usage`, `parse_json_reply`, `engine_mark`/`record_engine_time` (cost and tokens); 0.7.4 `restore_meta_lines` |
+| `scripts/test_ralph_py.py` | red/green suite with a fake claude (104 passed, 1 skipped); `NamedTests`, `NamedTestsParsing` are 0.9.0; `SessionSummaryCommand` is 0.8.0 (the fake engine takes `events`); `ImplementationModel` is 0.7.8; `StrictMcp`, `SessionMcpArgs` are 0.7.7; `ScopeCheck`, `ScopeAreas` are 0.7.6; `CostAndTokens`, `UsageFormat` are 0.7.5 |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.9.0 |
 | `README.md`, `README.pt-BR.md` | "Fixed in 0.7.4" paragraphs, plus the "Two windows" subsection after Workflow overview |
 | `docs/meta-harness-Tutorial.docx` | copy of the tutorial (36 pp) |
 | `docs/architecture.html` | existing architecture page (mermaid); the slide-6 source of truth |
@@ -235,7 +236,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## Takeaways
 
-- The plugin is at 0.8.0 (`--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
+- The plugin is at 0.9.0 (gate 2b named tests, `--test-names fix`; 0.8.0 `--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
 - The budget only grows through a re-bet the developer records; ralph undoes any silent change.
 - The deck is edited by XML, never rebuilt, and `deck.js` is kept in step.
 - The tutorial is also the workshop guide's template: edit one, rebuild and check the other.
