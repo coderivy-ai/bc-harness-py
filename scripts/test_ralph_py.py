@@ -906,5 +906,102 @@ class PlanEditKeepsBudget(unittest.TestCase):
         self.assertIn("## Phase 2: Two", text)
 
 
+def paid(cost: float, inp: int = 1000, cache_write: int = 2000, cache_read: int = 300_000,
+         out: int = 4000, text: str = "done") -> dict:
+    """A success result event that reports what the session cost, as Claude Code's does."""
+    return {"subtype": "success", "is_error": False, "result": text, "total_cost_usd": cost,
+            "usage": {"input_tokens": inp, "cache_creation_input_tokens": cache_write,
+                      "cache_read_input_tokens": cache_read, "output_tokens": out}}
+
+
+class CostAndTokens(RalphCase):
+    """0.7.5: every session's cost and tokens are reported per phase, kept in the ledger, and totalled."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+
+    def ledger_entry(self) -> dict:
+        data = json.loads((self.proj / ".phases" / "appetite.json").read_text(encoding="utf-8"))
+        (entries,) = data["plans"].values()
+        return entries["phase-01-setup.md"]
+
+    def test_a_phase_reports_its_cost_and_tokens(self) -> None:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}, "result": paid(0.5)}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("engine finished", proc.stdout, self.show(proc))
+        self.assertRegex(proc.stdout, r"engine finished \(\+[^)]*\$0\.50\)", self.show(proc))
+        self.assertRegex(proc.stdout, r"COMPLETE \([^)]*\$0\.50", self.show(proc))
+        self.assertIn("Cost: $0.50 at API prices", proc.stdout, self.show(proc))
+        self.assertIn("tokens 303k in (300k from cache) · 4k out", proc.stdout, self.show(proc))
+
+    def test_fix_cycles_and_the_verifier_add_up(self) -> None:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        proc = self.run_ralph(
+            "PLAN.md",
+            [{"write": {"b.txt": "x"}, "result": paid(0.5)}, {"write": {"a.txt": "a"}, "result": paid(0.5)}],
+            "--verify", "always",
+            verify=[{"result": paid(0.25, text="TASK 1: DONE")}],
+        )
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertRegex(proc.stdout, r"COMPLETE \([^)]*\$1\.25", self.show(proc))
+        self.assertIn("Cost: $1.25 at API prices", proc.stdout, self.show(proc))
+        entry = self.ledger_entry()
+        self.assertAlmostEqual(entry["cost_usd"], 1.25)
+        self.assertEqual(entry["tokens"], {"input": 3000, "cache_write": 6000, "cache_read": 900_000,
+                                           "output": 12000})
+
+    def test_the_ledger_keeps_the_plan_total_across_runs(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n",
+                                   "## Phase 2: More\n\n- [ ] Create `b.txt`\n"))
+        self.need("a.txt")
+        first = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}, "result": paid(0.5)}], "--step")
+        self.assertEqual(first.returncode, 0, self.show(first))
+        self.need("a.txt", "b.txt")
+        (self.state / "count").unlink()
+        second = self.run_ralph("PLAN.md", [{"write": {"b.txt": "b"}, "result": paid(0.75)}], "--step")
+        self.assertEqual(second.returncode, 0, self.show(second))
+        self.assertIn("Cost: $0.75 at API prices", second.stdout, self.show(second))
+        self.assertIn("$1.25 on this plan so far", second.stdout, self.show(second))
+
+    def test_a_session_that_reports_no_usage_prints_no_cost(self) -> None:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertNotIn("Cost:", proc.stdout, self.show(proc))
+        self.assertNotIn("$", proc.stdout, self.show(proc))
+
+
+class UsageFormat(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ralph = load_ralph()
+
+    def test_reads_the_result_event(self) -> None:
+        u = self.ralph.Usage.from_event(dict({"type": "result"}, **paid(0.123456)))
+        self.assertAlmostEqual(u.cost_usd, 0.123456)
+        self.assertEqual((u.input, u.cache_write, u.cache_read, u.output), (1000, 2000, 300_000, 4000))
+
+    def test_an_event_without_usage_gives_nothing(self) -> None:
+        self.assertIsNone(self.ralph.Usage.from_event({"type": "result", "result": "done"}))
+
+    def test_token_counts_are_short(self) -> None:
+        fmt = self.ralph.format_tokens
+        self.assertEqual([fmt(n) for n in (0, 999, 4000, 12_345, 303_000, 2_450_000)],
+                         ["0", "999", "4k", "12k", "303k", "2.5M"])
+
+    def test_choose_sessions_read_the_json_reply(self) -> None:
+        reply = json.dumps(dict({"type": "result"}, **paid(0.1, text="OPTION 1: plan it")))
+        text, usage = self.ralph.parse_json_reply(reply)
+        self.assertEqual(text, "OPTION 1: plan it")
+        self.assertAlmostEqual(usage.cost_usd, 0.1)
+
+    def test_a_plain_text_reply_still_works(self) -> None:
+        text, usage = self.ralph.parse_json_reply("OPTION 1: plan it\n")
+        self.assertEqual(text, "OPTION 1: plan it\n")
+        self.assertIsNone(usage)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,0 +1,236 @@
+# Handoff — bc-harness-py plugin, its tutorials and workshop material
+
+Written 2026-12-03 from the files on disk. Primary reader: a fresh Claude session.
+
+## 1. How to use this file
+
+- Read sections 2 and 3 before touching anything. They hold the settled decisions, so you don't reverse them.
+- **Root folder:** `C:\Users\lcgue\Documents\DataMining\Recommender Systems\_CoderIvy\GitHub` (called `GitHub/` below).
+- **Main folders:**
+  - **The plugin:** `GitHub/beer-and-code-harness-python/` (bc-harness-py). **It is not a git repo.**
+  - **Workshop build:** `GitHub/workshop-tutorial-build/`
+  - **The test project used with the harness:** `GitHub/search_project/`. It is a git repo on `feature/standalone-local`.
+- **Shell:** Windows, with Git Bash and PowerShell both available. Use Bash for file work, and PowerShell for Word and PowerPoint COM.
+- **Plugin tests.** There's no venv in the plugin folder, so borrow search_project's interpreter:
+  ```bash
+  cd "GitHub/beer-and-code-harness-python/scripts"
+  ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 72 passed, 1 skipped (2026-12-08)
+  bash test-venv-guard.sh ; bash test-ralph.sh ; bash check-shell.sh
+  ```
+- **Installed plugin:** `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/` (0.7.5 is in the source; the user reinstalls to get it).
+  - Users run ralph from there:
+    ```bash
+    .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/scripts/ralph.py" --step --input <PHASES.md>
+    ```
+  - After a source change, bump the version in both `.claude-plugin/plugin.json` and `marketplace.json`. Then the user reinstalls with `claude plugin marketplace update beer-and-code` and `claude plugin install bc-harness-py@beer-and-code`.
+- **Scratchpad:** older scripts live in this session's scratchpad: `C:\Users\lcgue\AppData\Local\Temp\claude\2353b1fd61d3eeef\7a685b22-86d1-4a7a-92d7-4d750f564d0b\scratchpad\`.
+  - **Tutorial edit scripts:** `edit_tutorial_07x.py` and `edit_tutorial_desktop.py`.
+  - **Deck slide scripts:** `deck/make_slide.py` and `deck/make_arch_slide.py`.
+  - A reboot can wipe the scratchpad. Section 3 says what each script did.
+
+## 2. Goal & status
+
+**Goal.** Harden the bc-harness-py Claude Code plugin, especially `scripts/ralph.py`, the phase loop. Keep three documents in step with it:
+- the process tutorial;
+- a workshop handout;
+- a workshop slide deck.
+
+search_project is the real project the harness is exercised on.
+
+**DONE**
+
+| Item | Version / date |
+|---|---|
+| `/ai-context` keeps manual edits: sha256 stamp, `<manual>` blocks, `--adopt` / `--overwrite` | 0.7.0 |
+| venv-guard.sh rewrite (PreToolUse hook that blocks the global Python) | 0.7.0 |
+| ralph.py fix plan stages 0–2, plus gate 3 verifier (`--verify auto\|always\|off`, `--verify-access shell\|read-only`) | 0.7.0 |
+| `/.phases/` registered in `.git/info/exclude` | 0.7.1 |
+| Gate 3 re-verifies a phase that failed in an earlier run (`.phases/.failed`); discovered no-gos stay with their own plan | 0.7.2 |
+| Progress line shows the test runner's real summary (`summarize_tests`) | 0.7.3 |
+| `[c]hoose` plan edits can no longer change appetite, override or no-go lines (`restore_meta_lines`); final report says the next run stops at APPETITE | 0.7.4 (2026-11-30) |
+| Cost and tokens: per session (`engine finished`), per phase (COMPLETE/FAILED/STOPPED, all attempts + verifier), per run and plan total (final report), ledger `cost_usd`/`tokens`; `[c]hoose` sessions use `--output-format json`. Cost is reported, not budgeted | 0.7.5 (2026-12-08) |
+| meta-harness tutorial updated for 0.7.0–0.7.4, plus the "two windows" section | 2026-11-30 |
+| Workshop guide (docx/pdf, 12 pp) and deck (26 slides, Coder Ivy brand template) for 0.7.4, plus the two-window routine | 2026-11-30 |
+| READMEs (EN and pt-BR): "Two windows" subsection in Workflow overview | 2026-11-30 |
+| Deck slide 6: architecture diagram | 2026-12-03 |
+
+**search_project, query-age feature.**
+- All 5 phases are done.
+- §15 is recorded: commit `b34be16`.
+- The user then made commit `bd95e82` "added new age examples".
+- The branch is in sync with origin, so the user pushed it.
+- No reindex is needed: product age is computed in memory by `SellerIndex.build`. The running API needs a restart or redeploy, plus `QUERY_AWARE=true` (and `QUERY_AGE` true, the default).
+
+**DEFERRED by the user. Don't propose these unless asked.**
+- Stage 3: restricting the tools of the `[c]hoose` discovered-work sessions.
+- The rest of stage 4 parity with ralph.sh: `--from`, `--max-cycles`, codex engine, dashboard state.
+- The decision on pytest exit code 5 ("no tests collected").
+
+**SETTLED. Don't reverse.**
+- The verifier defaults to `--verify-access shell`, not read-only. The user dislikes permission prompts.
+- Leave ralph.sh's permissions as they are. Its verifier isn't truly read-only, because `--dangerously-skip-permissions` overrides `--allowedTools`. The user knows and accepted this.
+- ralph.py is the runner that `/prepare` points users to.
+
+**PENDING.** Nothing is in flight; see section 5.
+
+## 3. Results, decisions & formulas
+
+### ralph.py 0.7.4 — the silent re-bet fix
+
+- **The bug:** in Phase 4 of search_project, the `[c]hoose` apply session (APPLY_TEMPLATE) edited PHASES.md and quietly changed `<!-- appetite: phases=4 -->`.
+- **The fix has two parts:**
+  - APPLY_TEMPLATE now forbids touching `<!-- appetite: … -->`, `<!-- appetite-override: … -->` and `<!-- no-go: … -->` lines. It also says to add `## Phase N: Title` after the last phase when no pending phase fits.
+  - `restore_meta_lines(input_file, before)` runs after the apply session. It compares the `_META` lines, and if they differ, it re-anchors the old meta lines by their index among the ordinary lines and warns.
+- **The final loop** re-reads the appetite. The report prints "the next run stops at the appetite check" when there are over-budget reasons, the run wasn't stopped by the budget, and phases are still pending.
+- **Tests:** class `PlanEditKeepsBudget`, 4 tests in `scripts/test_ralph_py.py`. They fail on 0.7.3 (proved with `RALPH_PY` pointing at the 0.7.3 cache copy).
+- **Proven in practice:** Phase 5's run stopped at APPETITE (5/4), and the user recorded a re-bet: `appetite-override: phases=5 reason="computes the AC 8 counts…" date=2026-11-30`.
+
+### Gate 3 rules
+
+`--verify auto` skips the verifier only when the first attempt wrote code, the suite is green, and the phase never failed before.
+
+### search_project §15 numbers (docs/verification.md, checked and committed)
+
+- **Judged precision@10:** 1.0 for every query except "sunga menino", which went 0.3 → 1.0. The mean went 0.9 → 1.0.
+- **RF-23:** homem aranha 0, mulher maravilha 0, so the exemption is off.
+- **AC 8:** 0 masculine, 0 adult of 10. Judge Luiz, 2026-11-30.
+- **Caveats** (stated to the user, not in the doc):
+  - It's a ceiling effect: most queries were already at 1.0.
+  - "pijama menina" had the same top 10 before and after.
+  - The AC 8 count is circular with the age filter: it's computed with the engine's own classifier.
+- **Judging rule the user confirmed:** for "sunga menino", a product showing an adult male counts as wrong.
+
+### Two-window routine
+
+The harness runs in the Claude Code CLI. One Claude Desktop session stays open on the project for the whole change.
+- **What Desktop does:**
+  - drafts `/init` and `/plan` descriptions;
+  - explains the command questions;
+  - checks the saved terminal log after every `--step`;
+  - advises at APPETITE and DISCOVERED WORK stops.
+- **Rule:** while ralph runs, Desktop only reads.
+- **Why the terminal output is the log to save:** the gate verdicts, the file list and the final report appear only there, not in `.phases/logs/`.
+- **Where it's documented:**
+  - workshop guide: chapter 2 section and a chapter 7 tip;
+  - deck: slide 12;
+  - tutorial: chapter 3 "Two windows", the cover paragraph, the 6.1 step 3 sentence, and a chapter 13 checklist row;
+  - both READMEs.
+
+### Architecture slide (deck slide 6)
+
+- **Source:** follows `docs/architecture.html`. Commands are thin routers (except `/init:*`, which interview you and write directly); 8 subagents; `venv-guard` PreToolUse hook (`hooks/hooks.json`); ralph.py outside Claude Code.
+- **Three areas:** the plugin, the terminal/ralph, and the project's files with what writes each. The left column shows You and Claude Desktop.
+
+## 4. Artifacts & locations (all under `GitHub/`)
+
+**Plugin** (`beer-and-code-harness-python/`)
+
+| File | Purpose |
+|---|---|
+| `scripts/ralph.py` | phase loop, 0.7.5: `Usage`, `parse_json_reply`, `engine_mark`/`record_engine_time` (cost and tokens); 0.7.4 `restore_meta_lines` |
+| `scripts/test_ralph_py.py` | red/green suite with a fake claude (72 passed, 1 skipped); `CostAndTokens`, `UsageFormat` are 0.7.5 |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.7.5 |
+| `README.md`, `README.pt-BR.md` | "Fixed in 0.7.4" paragraphs, plus the "Two windows" subsection after Workflow overview |
+| `docs/meta-harness-Tutorial.docx` | copy of the tutorial (36 pp) |
+| `docs/architecture.html` | existing architecture page (mermaid); the slide-6 source of truth |
+| `HANDOFF_bc-harness-plugin.md` | this file |
+
+**Tutorial** (`GitHub/`)
+
+| File | Purpose |
+|---|---|
+| `meta-harness-Tutorial.docx` | master tutorial, 36 pp; Figure 3 is the architecture (rId60), Figures 4–8 renumbered. **Also the template that the workshop build unpacks** |
+| `meta-harness-Tutorial.before-architecture.docx` | backup before the architecture figure |
+| `meta-harness-Tutorial v0.7.4.docx` / `.pdf` | snapshot equal to the master |
+| `meta-harness-Tutorial.before-desktop.docx` | backup before the two-window edit |
+| `meta-harness-Tutorial v0.4.0…v0.7.2.*` | older snapshots (no 0.7.3) |
+
+**Workshop** (`GitHub/` and `GitHub/workshop-tutorial-build/`)
+
+| File | Purpose |
+|---|---|
+| `bc-harness-Workshop-Guide.docx` / `.pdf` | handout, 12 pp, built by `workshop-tutorial-build/build.py` |
+| `bc-harness-Workshop.pptx` | deck, 26 slides; slide 6 architecture, slide 12 two windows |
+| `bc-harness-Workshop.before-*.pptx` | backups at each step (`-architecture` is the newest) |
+| `bc-harness-Workshop - 2026-11-30.pptx`, `… - Copy.pptx` | the user's own copies; leave them alone |
+| `workshop-tutorial-build/build.py` (+ `build.before-*.py`) | guide text (tutlib helpers: H1/H2/P/TABLE/TIP/RULE/WARN/CODE) |
+| `workshop-tutorial-build/deck.js` | pptxgenjs source of the deck (has the two-window and architecture slides) |
+| `workshop-tutorial-build/figures.py` | `tracks()`, `architecture()`, `frame()`; also copies stages/gates from `../meta-harness-tutorial-build/fig/` |
+| `workshop-tutorial-build/figures_brand.py` | brand-palette versions: `fig/brand-{stages,gates,tracks,architecture}.png` |
+| `workshop-tutorial-build/retheme_brand.py`, `recolor_company.py` | post-theme fix-ups; figures are now found **by alt text**, not slide number |
+| `workshop-tutorial-build/README.md` | full rebuild recipe for the guide and the deck |
+
+**search_project**
+- `docs/verification.md` holds §15.
+- `examples/age_manual_steps.py` is the runner (measure/record, AC8_SQL).
+- `examples/runs/age_*.json` and `age_judgements.json` hold the runs and judgements.
+- `.spec/logs/E0*-…txt` are the ralph logs the user saves.
+
+**Rebuild the workshop guide** (Git Bash, from `workshop-tutorial-build/`):
+```bash
+python figures.py fig
+rm -rf u && python -c "import zipfile; zipfile.ZipFile('../meta-harness-Tutorial.docx').extractall('u')"
+PYTHONIOENCODING=utf-8 python build.py
+rm -f out.docx && (cd u && python -c "
+import zipfile, os
+with zipfile.ZipFile('../out.docx','w',zipfile.ZIP_DEFLATED) as z:
+    z.write('[Content_Types].xml')
+    for root,_,files in os.walk('.'):
+        for f in files:
+            p=os.path.relpath(os.path.join(root,f)).replace(os.sep,'/')
+            if p!='[Content_Types].xml': z.write(p,p)
+")
+```
+Then, in PowerShell, update the TOC and export the PDF, and copy both files to `GitHub/`:
+```powershell
+$p=(Resolve-Path "out.docx").Path; $w=New-Object -ComObject Word.Application; $w.DisplayAlerts=0; $d=$w.Documents.Open($p); $d.TablesOfContents.Item(1).Update(); $d.Save(); $d.ExportAsFixedFormat(($p -replace 'docx$','pdf'),17); $d.Close(); $w.Quit()
+```
+
+
+### Harness gap analysis (2026-12-08, Meri Nova "What the Heck is Agent Harness")
+
+Against the article's 8 components, the gaps found were, in order: (1) cost/tokens — DONE in 0.7.5; (2) scope check: nothing judges which files a phase changed (`report_changes` only lists them) — a protected-paths gate or PreToolUse deny hook; (3) implementation sessions inherit every user MCP server/plugin (no `--strict-mcp-config`; the verifier has it); (4) no `--model`/`RALPH_MODEL` for implementation sessions; (5) lower: a `.jsonl` trajectory summary, container/worktree isolation docs. Not gaps by design: no mid-phase resume/branching, no compaction (fresh session per phase). Multi-provider = deferred codex item.
+
+## 5. Open items / next steps
+
+1. **Next harness gaps** (user picks): scope check, MCP surface, implementation `--model` (see the gap analysis above).
+2. **Check the deck title on the presenting machine.** Slide 6's title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
+2. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
+3. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
+4. **The deferred plugin items** in section 2, only if the user asks.
+5. **Old `.phases/` files in a commit.** search_project's Phase 2 commit included `.phases/` files, likely tracked before the 0.7.1 exclude. This was never raised with the user. Offer `git rm -r --cached .phases` on a branch if it matters.
+
+## 6. Gotchas & environment
+
+- **Edit the right ralph.py.** The plugin folder isn't git: no `git show HEAD:`. To prove a test red against an older version, point `RALPH_PY` at the cache copy, e.g. `…/cache/beer-and-code/bc-harness-py/0.7.3/scripts/ralph.py`.
+  - Users run the **cache** copy, so source changes need a version bump and a reinstall.
+- **Don't write Python inside Bash heredocs.** `'\\n'` and escapes in them broke twice; use the Edit tool, or write a `.py` file and run it.
+- **Pyright noise.** It flags `figures.py` with "Module is not callable" because `figures` is both a module and a file name. The scripts run fine; ignore it.
+- **The deck can't simply be rebuilt.** The live pptx was themed in PowerPoint and then post-processed (`recolor_company.py`, then `retheme_brand.py`).
+  - Add or edit slides by unpacking the zip and editing the XML.
+  - Duplicate slides with the pptx skill's `scripts/add_slide.py un/ slideN.xml --after slideM.xml`. It doesn't create a notes slide, so copy `notesSlideN.xml` and its rels and add a Content_Types override yourself, as the `deck/make_*.py` scripts did.
+  - Repack with `(cd un && zip -qXrD ../out.pptx '[Content_Types].xml' .)`.
+  - Then run `python <pptx skill>/scripts/office/validate.py out.pptx --original <old deck>`.
+  - Also update `deck.js` so a rebuild keeps the change.
+- **Slide numbers shift** whenever a slide is added. Never map figures or slides by number; the re-theme scripts now use the picture alt text (`descr`).
+- **The workshop build depends on the tutorial.** `build.py` unpacks `meta-harness-Tutorial.docx` as its template and finds the cover and TOC by structure. After editing the tutorial, rebuild the guide and diff the body text; only the TOC should differ.
+- **Docx edits:**
+  - Use lxml deep-copies of existing paragraphs, tables and callouts so the styles stay the template's: `Ttulo1` / `Ttulo2` are Heading 1/2, and the Rule callout is a green left border with fill `E7F8EC`.
+  - Strip bookmarks from cloned headings and remove duplicate `w14:paraId`s.
+  - In tutlib's `TABLE`, backticks inside `*italic*` text are not parsed; they show up literally.
+- **Exports and checks:**
+  - Use Word or PowerPoint COM for the TOC update, PDF export and slide PNGs (`Slides.Item(n).Export(path,"PNG",1600,900)`).
+  - `pdftotext` and `pdftoppm` work from Git Bash; the "No display font for Symbol" warnings are harmless.
+- **search_project rules** (from its CLAUDE.md):
+  - Use only `.venv/Scripts/python.exe`.
+  - Tests use a MySQL testcontainer, so Docker must be running.
+  - Never connect to the real MySQL, never write to `products`, and never run alembic or seeds against a real database.
+- **Ask before:** committing or pushing anything; touching the user's own copies of files.
+
+## Takeaways
+
+- The plugin is at 0.7.5 (cost and tokens) and all its tests are green.
+- The budget only grows through a re-bet the developer records; ralph undoes any silent change.
+- The deck is edited by XML, never rebuilt, and `deck.js` is kept in step.
+- The tutorial is also the workshop guide's template: edit one, rebuild and check the other.
+- Shell verifier default and ralph.sh permissions are settled; don't reopen them.

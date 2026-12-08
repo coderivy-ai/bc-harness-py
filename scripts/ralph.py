@@ -46,6 +46,12 @@ Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier i
 shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
 186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
 
+New in 0.7.5. Cost and tokens: each session's `result` event reports total_cost_usd (at API
+prices) and its token usage. The `engine finished` line shows the session's cost; the
+COMPLETE / FAILED / STOPPED line the phase's (every attempt and the verifier); the final
+report the run's cost and tokens plus the plan's total. The appetite ledger keeps cost_usd
+and tokens per phase. [c]hoose sessions use --output-format json so their cost counts too.
+
 Reads a phase plan (docs/project-phases.md), splits it into individual phases,
 and feeds each one to Claude Code for implementation, retrying on failure and
 committing after each success.
@@ -235,6 +241,99 @@ def format_duration(seconds: int) -> str:
     if m:
         return f"{m}m {s}s"
     return f"{s}s"
+
+
+# ---------------------------------------------------------------------------
+# Cost and tokens (0.7.5). Every Claude Code session ends with a `result` event
+# that reports what it cost (`total_cost_usd`, at API prices — on a subscription
+# it is what the same work would cost through the API) and its token `usage`.
+# ralph sums them per session, per phase (in the appetite ledger) and per run.
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Usage:
+    cost_usd: float = 0.0
+    input: int = 0         # fresh input tokens
+    cache_write: int = 0   # input tokens written to the prompt cache
+    cache_read: int = 0    # input tokens read from the prompt cache
+    output: int = 0
+    reported: bool = False  # at least one session reported its usage
+
+    @classmethod
+    def from_event(cls, event: dict) -> Usage | None:
+        """The usage a `result` event reports, or None when it reports none."""
+        tokens = event.get("usage")
+        cost = event.get("total_cost_usd")
+        if not isinstance(tokens, dict) and not isinstance(cost, (int, float)):
+            return None
+        tokens = tokens if isinstance(tokens, dict) else {}
+
+        def count(key: str) -> int:
+            value = tokens.get(key)
+            return int(value) if isinstance(value, (int, float)) else 0
+
+        return cls(float(cost) if isinstance(cost, (int, float)) else 0.0, count("input_tokens"),
+                   count("cache_creation_input_tokens"), count("cache_read_input_tokens"),
+                   count("output_tokens"), True)
+
+    def add(self, other: Usage | None) -> None:
+        if other is None or not other.reported:
+            return
+        self.cost_usd += other.cost_usd
+        self.input += other.input
+        self.cache_write += other.cache_write
+        self.cache_read += other.cache_read
+        self.output += other.output
+        self.reported = True
+
+    def copy(self) -> Usage:
+        return Usage(self.cost_usd, self.input, self.cache_write, self.cache_read, self.output, self.reported)
+
+    def since(self, earlier: Usage) -> Usage:
+        """What was spent after the `earlier` snapshot of the same running total."""
+        return Usage(self.cost_usd - earlier.cost_usd, self.input - earlier.input,
+                     self.cache_write - earlier.cache_write, self.cache_read - earlier.cache_read,
+                     self.output - earlier.output, self.reported and self != earlier)
+
+    @property
+    def total_input(self) -> int:
+        return self.input + self.cache_write + self.cache_read
+
+    def short(self) -> str:
+        return f"${self.cost_usd:.2f}"
+
+    def tokens_text(self) -> str:
+        return (f"tokens {format_tokens(self.total_input)} in ({format_tokens(self.cache_read)} from cache)"
+                f" · {format_tokens(self.output)} out")
+
+    def ledger(self) -> dict:
+        return {"input": self.input, "cache_write": self.cache_write, "cache_read": self.cache_read,
+                "output": self.output}
+
+
+ENGINE_USAGE = Usage()   # cost and tokens of every session of the current process
+
+
+def format_tokens(n: int) -> str:
+    if n < 1000:
+        return str(n)
+    if n < 1_000_000:
+        return f"{n / 1000:.0f}k"
+    return f"{n / 1_000_000:.1f}M"
+
+
+def parse_json_reply(stdout: str) -> tuple[str, Usage | None]:
+    """The reply text and usage of `claude -p --output-format json`; plain text passes through."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return stdout, None
+    if isinstance(data, list):   # some versions print every event as one array
+        data = next((e for e in reversed(data) if isinstance(e, dict) and e.get("type") == "result"), None)
+    if not isinstance(data, dict) or not isinstance(data.get("result"), str):
+        return stdout, None
+    return data["result"], Usage.from_event(data)
 
 
 @dataclass
@@ -802,6 +901,7 @@ def run_engine(
         timer = threading.Timer(ENGINE_TIMEOUT, on_timeout)
         timer.daemon = True
         timer.start()
+        progress: StreamProgress | None = None
         try:
             # Prompts are a few KB — comfortably inside the pipe buffer, so writing
             # it all before reading any output cannot deadlock.
@@ -829,6 +929,8 @@ def run_engine(
             # the time spent sleeping through a usage limit, which happens outside
             # this call. Counted even when interrupted: that time was spent.
             ENGINE_SECONDS += time.time() - engine_started
+            if progress is not None:
+                ENGINE_USAGE.add(progress.usage)
 
     # Gate 0. The exit code alone is not proof the session finished: claude -p
     # can exit 0 after an error result (max turns, an execution error), and a
@@ -935,6 +1037,7 @@ class StreamProgress:
         self.result: str | None = None
         self.saw_result = False        # gate 0: a session that really ended emits one `result`
         self.error: str | None = None  # its subtype when that result says is_error
+        self.usage: Usage | None = None  # cost and tokens the result event reports
         # The task in progress: (label, number or None for a fix, started_at, edits at start).
         self.current: tuple[str, int | None, float, int] | None = None
 
@@ -1030,6 +1133,7 @@ class StreamProgress:
         elif kind == "result":
             self.result = event.get("result") or ""
             self.saw_result = True
+            self.usage = Usage.from_event(event)
             if event.get("is_error"):
                 self.error = str(event.get("subtype") or "error")
             if event.get("is_error") or event.get("api_error_status"):
@@ -1083,7 +1187,8 @@ class StreamProgress:
         """Print and log the agent's final reply — what --output-format text used to show."""
         if self.level != "off":
             self._close_task(implied=True)
-            self._emit(f"engine finished (+{self._elapsed()}, {self.edits} edits)")
+            cost = f", {self.usage.short()}" if self.usage else ""
+            self._emit(f"engine finished (+{self._elapsed()}, {self.edits} edits{cost})")
         if self.result:
             text = self.result if self.result.endswith("\n") else self.result + "\n"
             if self.echo_result:
@@ -1433,15 +1538,28 @@ def _load_ledger() -> dict:
     return {"plans": {}}
 
 
-def record_engine_time(input_file: Path, phase: Phase, seconds: float) -> None:
+def engine_mark() -> tuple[float, Usage]:
+    """Where the running totals stand now; pass it to record_engine_time after a session."""
+    return ENGINE_SECONDS, ENGINE_USAGE.copy()
+
+
+def record_engine_time(input_file: Path, phase: Phase, mark: tuple[float, Usage]) -> None:
+    """Add the agent time, cost and tokens spent since `mark` to the phase's ledger entry."""
     import json
 
+    seconds = ENGINE_SECONDS - mark[0]
+    usage = ENGINE_USAGE.since(mark[1])
     ledger = _load_ledger()
     entry = ledger["plans"].setdefault(input_file.as_posix(), {}).setdefault(
         phase.filename, {"seconds": 0.0, "runs": 0}
     )
     entry["seconds"] = round(entry["seconds"] + seconds, 1)
     entry["runs"] += 1
+    if usage.reported:
+        entry["cost_usd"] = round(entry.get("cost_usd", 0.0) + usage.cost_usd, 6)
+        tokens = entry.setdefault("tokens", {k: 0 for k in usage.ledger()})
+        for key, value in usage.ledger().items():
+            tokens[key] = tokens.get(key, 0) + value
     PHASES_DIR.mkdir(parents=True, exist_ok=True)
     APPETITE_LEDGER.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
 
@@ -1773,7 +1891,7 @@ def _run_claude_text(prompt: str, read_only: bool, timeout: int = 1800) -> str |
     """One short, non-streaming Claude session; returns its reply, or None on failure."""
     env = os.environ.copy()
     env.pop("CLAUDECODE", None)
-    cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "text"]
+    cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json"]
     if read_only:
         cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
     else:
@@ -1789,7 +1907,10 @@ def _run_claude_text(prompt: str, read_only: bool, timeout: int = 1800) -> str |
     if proc.returncode != 0:
         warn(f"  the Claude session exited with {proc.returncode}: {(proc.stdout + proc.stderr)[-300:]}")
         return None
-    return proc.stdout
+    # JSON output carries the session's cost and tokens (0.7.5); they count in the run's total.
+    text, usage = parse_json_reply(proc.stdout)
+    ENGINE_USAGE.add(usage)
+    return text
 
 
 def choose_solution(item: list[str], input_file: Path) -> bool:
@@ -2021,13 +2142,13 @@ def gate3(
         log_path = LOG_DIR / f"{phase.path.stem}.verify-{attempt}{'' if run == 1 else 'b'}.log"
         log(f"  gate 3: independent verifier — {len(titles)} task(s), model {VERIFY_MODEL}, "
             f"{VERIFY_ACCESS}{' (second try)' if run == 2 else ''}")
-        engine_before = ENGINE_SECONDS
+        engine_before = engine_mark()
         try:
             finished, gave_up = run_engine_through_limits(
                 engine, prompt_path, log_path, False, None, role="verify"
             )
         finally:   # verifier time is agent time: it counts against the appetite
-            record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
+            record_engine_time(input_file, phase, engine_before)
         if gave_up:
             return False, "", True
         reply = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
@@ -2087,6 +2208,13 @@ def run_phase(
 ) -> bool:
     log_path = LOG_DIR / f"{phase.path.stem}.log"
     started = time.time()
+    usage_start = ENGINE_USAGE.copy()
+
+    def spent() -> str:
+        """The phase's duration and, when sessions reported it, its cost — every attempt and the verifier."""
+        usage = ENGINE_USAGE.since(usage_start)
+        text = format_duration(duration)   # set once the attempts are over, before any report
+        return f"{text}, {usage.short()}" if usage.reported else text
 
     print()
     log(f"[{index}/{total}] {phase.title}")
@@ -2106,18 +2234,18 @@ def run_phase(
 
         # Gate 0 — did the engine actually finish? Usage limits are slept through
         # inside run_engine_through_limits and never reach this point as failures.
-        engine_before = ENGINE_SECONDS
+        engine_before = engine_mark()
         try:
             engine_ok, gave_up_on_limit = run_engine_through_limits(
                 engine, prompt_path, log_path, dry_run, tasks
             )
         except KeyboardInterrupt:
             if not dry_run:   # the time was spent: the appetite ledger keeps it
-                record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
+                record_engine_time(input_file, phase, engine_before)
             raise
         if not dry_run:
             # Every attempt counts, fix cycles included — that is what was spent.
-            record_engine_time(input_file, phase, ENGINE_SECONDS - engine_before)
+            record_engine_time(input_file, phase, engine_before)
             collect_discovered(phase, log_path, input_file)
         if gave_up_on_limit:
             break
@@ -2225,7 +2353,7 @@ def run_phase(
             return False
 
     if ok:
-        success(f"{phase.title} — COMPLETE ({format_duration(duration)})")
+        success(f"{phase.title} — COMPLETE ({spent()})")
         if dry_run:
             # A dry run implements nothing, so recording progress would make the
             # real run skip every phase — the opposite of what "dry" should mean.
@@ -2238,9 +2366,9 @@ def run_phase(
         return True
 
     if gave_up_on_limit:
-        fail(f"{phase.title} — STOPPED by the usage limit ({format_duration(duration)}); re-run it later")
+        fail(f"{phase.title} — STOPPED by the usage limit ({spent()}); re-run it later")
     else:
-        fail(f"{phase.title} — FAILED after {MAX_RETRIES + 1} attempts ({format_duration(duration)})")
+        fail(f"{phase.title} — FAILED after {MAX_RETRIES + 1} attempts ({spent()})")
         if not dry_run:
             remember_failure(input_file, phase)
     fail(f"Log: {log_path}")
@@ -2487,6 +2615,11 @@ def main() -> int:
 
     print()
     log(f"Total duration: {format_duration(total_duration)}")
+    if ENGINE_USAGE.reported:
+        plan_cost = sum(e.get("cost_usd", 0.0)
+                        for e in _load_ledger()["plans"].get(input_file.as_posix(), {}).values())
+        log(f"Cost: {ENGINE_USAGE.short()} at API prices · {ENGINE_USAGE.tokens_text()} · "
+            f"${plan_cost:.2f} on this plan so far")
     if appetite.declared:
         final_status = budget_status(input_file, all_phases, appetite)
         print_budget_report(final_status, appetite)

@@ -423,6 +423,22 @@ Fixed in 0.7.3: a test run's progress line, and the gate 2 result the verifier i
 
 Fixed in 0.7.4: when [c]hoose writes a solution into the plan, the editing session may no longer touch the `<!-- appetite -->`, `<!-- appetite-override -->` or `<!-- no-go -->` lines. If it changes them anyway (for example raising `phases=4` to `phases=5` after adding a phase), ralph puts the original lines back and warns, so a re-bet is always yours and is recorded with its reason. The final report now re-reads the budget after a plan change, and when the plan is over it, says that the next run stops at the appetite check.
 
+New in 0.7.5 — cost and tokens. Every Claude Code session ends with a `result` event that reports its cost (`total_cost_usd`, at API prices; on a subscription it is what the same work would cost through the API) and its token usage. `ralph.py` now uses that report, which it used to throw away:
+
+```
+[19:33:54]   engine finished (+6m 52s, 27 edits, $1.47)
+[19:37:08] Phase 5: Contagem AC 8 … — COMPLETE (10m 8s, $1.47)
+[19:37:09] Cost: $1.47 at API prices · tokens 1.4M in (1.3M from cache) · 25k out · $6.12 on this plan so far
+```
+
+- **Per session:** the `engine finished` line shows the session's cost.
+- **Per phase:** the COMPLETE, FAILED and STOPPED lines show what the phase cost, counting every attempt and the gate 3 verifier.
+- **Per run:** the final report shows the run's cost and tokens, and the plan's total so far.
+- **Kept across runs:** the appetite ledger (`.phases/appetite.json`) stores each phase's `cost_usd` and `tokens` (`input`, `cache_write`, `cache_read`, `output`) next to its agent time.
+- **`[c]hoose` sessions** now run with `--output-format json`, so their cost counts in the run's total too.
+
+A session that reports no usage shows no cost, and nothing else changes. The appetite stays in phases and agent-minutes; cost is reported, not budgeted.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

@@ -394,6 +394,22 @@ Corrigido na 0.7.3: a linha de progresso de uma execução de testes, e o result
 
 Corrigido na 0.7.4: quando o [c]hoose escreve uma solução no plano, a sessão que edita não pode mais mexer nas linhas `<!-- appetite -->`, `<!-- appetite-override -->` ou `<!-- no-go -->`. Se mexer mesmo assim (por exemplo, subir `phases=4` para `phases=5` depois de criar uma fase), o ralph devolve as linhas originais e avisa, de modo que um re-bet é sempre seu e fica registrado com o motivo. O relatório final agora relê o orçamento depois de uma mudança no plano e, quando o plano passa dele, avisa que a próxima execução para no appetite check.
 
+Novo na 0.7.5 — custo e tokens. Toda sessão do Claude Code termina com um evento `result` que informa o custo (`total_cost_usd`, a preço de API; numa assinatura, é quanto o mesmo trabalho custaria pela API) e o uso de tokens. O `ralph.py` agora usa esse relatório, que antes descartava:
+
+```
+[19:33:54]   engine finished (+6m 52s, 27 edits, $1.47)
+[19:37:08] Phase 5: Contagem AC 8 … — COMPLETE (10m 8s, $1.47)
+[19:37:09] Cost: $1.47 at API prices · tokens 1.4M in (1.3M from cache) · 25k out · $6.12 on this plan so far
+```
+
+- **Por sessão:** a linha `engine finished` mostra o custo da sessão.
+- **Por fase:** as linhas COMPLETE, FAILED e STOPPED mostram o custo da fase, somando todas as tentativas e o verificador do gate 3.
+- **Por execução:** o relatório final mostra o custo e os tokens da execução, e o total do plano até agora.
+- **Guardado entre execuções:** o ledger do apetite (`.phases/appetite.json`) registra o `cost_usd` e os `tokens` (`input`, `cache_write`, `cache_read`, `output`) de cada fase, ao lado do tempo de agente.
+- **Sessões do `[c]hoose`** agora rodam com `--output-format json`, então o custo delas também entra no total da execução.
+
+Uma sessão que não informa uso não mostra custo, e nada mais muda. O apetite continua em fases e agent-minutes; o custo é informado, não orçado.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)
