@@ -1,15 +1,16 @@
 # Handoff — bc-harness-py plugin, its tutorials and workshop material
 
-Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0; version-history repo). Primary reader: a fresh Claude session.
+Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0; plugin now lives in the bc-harness-py repo). Primary reader: a fresh Claude session.
 
 ## 1. How to use this file
 
 - Read sections 2 and 3 before touching anything. They hold the settled decisions, so you don't reverse them.
 - **Root folder:** `C:\Users\lcgue\Documents\DataMining\Recommender Systems\_CoderIvy\GitHub` (called `GitHub/` below).
 - **Main folders:**
-  - **The plugin:** `GitHub/beer-and-code-harness-python/` (bc-harness-py). **It is not a git repo**: it is the
-    working folder, and the one the installed plugin is reloaded from.
-  - **The plugin's version history:** `GitHub/bc-harness-py/`, a clone of the private repo
+  - **The plugin:** `GitHub/bc-harness-py/` (since 2026-12-09). Edit it here: it is a git repo, and the
+    `beer-and-code` marketplace the plugin is installed from points at this folder. The old working folder
+    `GitHub/beer-and-code-harness-python/` is a stale copy at 0.9.0; don't edit it.
+  - **The repo:** `GitHub/bc-harness-py/` is a clone of the private repo
     https://github.com/coderivy-ai/bc-harness-py (branch `main`, tracking `origin/main`). One commit and one
     annotated tag per version, `v0.3.6` … `v0.9.0`, plus a last commit with the 2026-12-08 handoff. Built
     2026-12-09 from the zips in `GitHub/bc-harness-archive/` (see §4 and §6).
@@ -18,14 +19,17 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0
 - **Shell:** Windows, with Git Bash and PowerShell both available. Use Bash for file work, and PowerShell for Word and PowerPoint COM.
 - **Plugin tests.** There's no venv in the plugin folder, so borrow search_project's interpreter:
   ```bash
-  cd "GitHub/beer-and-code-harness-python/scripts"
+  cd "GitHub/bc-harness-py/scripts"
   ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 104 passed, 1 skipped (2026-12-08)
   bash test-venv-guard.sh ; bash test-ralph.sh ; bash check-shell.sh
   ```
-- **Installed plugin:** `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/` (0.9.0 is in the source; the user reinstalls to get it).
+- **Installed plugin:** 0.9.0, from commit 35828c4, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.0/`
+  (switched 2026-12-09: uninstall, `marketplace remove beer-and-code`, `marketplace add <bc-harness-py>`, install;
+  settings.json `extraKnownMarketplaces` was rewritten to the new path by Claude Code). The install records the
+  repo's commit (`gitCommitSha` in installed_plugins.json), so commit before reinstalling.
   - Users run ralph from there:
     ```bash
-    .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.7.4/scripts/ralph.py" --step --input <PHASES.md>
+    .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.0/scripts/ralph.py" --step --input <PHASES.md>
     ```
   - After a source change, bump the version in both `.claude-plugin/plugin.json` and `marketplace.json`. Then the user reinstalls with `claude plugin marketplace update beer-and-code` and `claude plugin install bc-harness-py@beer-and-code`.
 - **Scratchpad:** older scripts live in this session's scratchpad: `C:\Users\lcgue\AppData\Local\Temp\claude\2353b1fd61d3eeef\7a685b22-86d1-4a7a-92d7-4d750f564d0b\scratchpad\`.
@@ -146,7 +150,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 - **Checked:** every tag's tree matches its zip file for file (minus those exclusions); HEAD matched the working folder.
 - **Build scripts** (scratchpad): `build_history.py` (all commit messages are in it), `verify_history.py`.
 
-**Plugin** (`beer-and-code-harness-python/`)
+**Plugin** (`bc-harness-py/`; formerly `beer-and-code-harness-python/`)
 
 | File | Purpose |
 |---|---|
@@ -216,10 +220,10 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## 5. Open items / next steps
 
-0. **A new plugin version goes into the history repo too** (ask before committing or pushing): copy the working
-   folder into `GitHub/bc-harness-py/` (keep its `.git`; leave out caches and PDFs), commit with the README's
-   "New in" text as the message, tag `vX.Y.Z`, and push `main` with `--follow-tags`. This handoff's 2026-12-09
-   update is not in the repo yet (HEAD has the 2026-12-08 copy).
+0. **A new plugin version** (ask before committing or pushing): edit in `GitHub/bc-harness-py/`, bump both
+   manifests, commit with the README's "New in" text as the message, tag `vX.Y.Z`, push `main` with
+   `--follow-tags`, then the user reinstalls (`claude plugin marketplace update beer-and-code`, `claude plugin
+   install bc-harness-py@beer-and-code`). Keep caches and PDFs out of commits.
 
 1. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
 2. **Check the deck title on the presenting machine.** Slide 6's title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
@@ -265,7 +269,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## Takeaways
 
-- The plugin's history is in `coderivy-ai/bc-harness-py` (tags v0.3.6–v0.9.0); the working folder is not a repo.
+- The plugin lives in `GitHub/bc-harness-py/` = `coderivy-ai/bc-harness-py` (tags v0.3.6–v0.9.0), and is installed from there.
 - The plugin is at 0.9.0 (gate 2b named tests, `--test-names fix`; 0.8.0 `--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
 - The budget only grows through a re-bet the developer records; ralph undoes any silent change.
 - The deck is edited by XML, never rebuilt, and `deck.js` is kept in step.
