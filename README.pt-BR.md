@@ -74,6 +74,18 @@ O repositório é privado: sua conta do GitHub precisa de acesso de leitura, e o
 
 O plugin é copiado para `~/.claude/plugins/cache/beer-and-code/bc-harness-py/<versão>/`, onde fica o `scripts/ralph.py` (o `/prepare` mostra o comando exato do ralph para cada projeto). Cada versão ganha a própria pasta, então depois de uma atualização um comando do ralph salvo continua apontando para a antiga.
 
+**Trocando uma cópia local antiga.** Se você instalou o plugin antes a partir de uma pasta (uma cópia de `beer-and-code-harness-python`), as duas instalações usam o nome de marketplace `beer-and-code`, então remova a antiga primeiro e depois adicione este repositório:
+
+```
+claude plugin uninstall bc-harness-py@beer-and-code
+claude plugin marketplace remove beer-and-code
+claude plugin marketplace add coderivy-ai/bc-harness-py
+claude plugin install bc-harness-py@beer-and-code
+claude plugin marketplace list
+```
+
+O último comando deve mostrar o `beer-and-code` vindo de `coderivy-ai/bc-harness-py`, e o `claude plugin list` deve mostrar a versão 0.9.1 ou mais nova. Reinicie o Claude Code (ou rode `/reload-plugins`). Depois pegue o caminho do ralph na pasta da versão nova, ou rode o `/prepare` de novo: um comando do ralph salvo continua apontando para a versão antiga.
+
 Para trabalhar no próprio plugin, clone este repositório e adicione o marketplace a partir do clone (`claude plugin marketplace add "<caminho do clone>"`): o plugin passa a ser carregado da pasta, e as edições valem depois de `/reload-plugins`.
 
 Os comandos ficam disponíveis com namespace: `/bc-harness-py:init`, `/bc-harness-py:plan`, `/bc-harness-py:prepare`, etc. (nesta documentação, abreviados sem o namespace).
