@@ -182,7 +182,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 
 | File | Purpose |
 |---|---|
-| `bc-harness-Workshop-Guide.docx` / `.pdf` | handout, 12 pp, built by `workshop-tutorial-build/build.py`; ch. 2 has the Claude Code install and the repo-based plugin install (backup `.before-install.docx/.pdf`) |
+| `bc-harness-Workshop-Guide.docx` / `.pdf` | handout, 13 pp since 2026-12-09 (ch. 1 "What it adds to working in an AI chat": the six-point harness-vs-chat table and Figure 4, the invisible stack; tracks is now Figure 5; backup `.before-advantages.docx/.pdf`), built by `workshop-tutorial-build/build.py`; ch. 2 has the Claude Code install and the repo-based plugin install (backup `.before-install.docx/.pdf`) |
 | `bc-harness-Workshop.pptx` | deck, 28 slides; slides 5-6 harness vs chat (cards, invisible stack), slide 8 architecture, slide 12 setup (install panel), slide 14 two windows, slide 24 review checklist (the setup slide is `slide9.xml` in the package: file names don't follow show order) |
 | `bc-harness-Workshop.before-*.pptx` | backups at each step (`-repo-install` is the newest) |
 | `bc-harness-Workshop - 2026-11-30.pptx`, `… - Copy.pptx` | the user's own copies; leave them alone |
@@ -243,7 +243,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 ## 6. Gotchas & environment
 
 - **The installed plugin loads in place** from `GitHub/bc-harness-py`: edits take effect after `/reload-plugins` or a new session, without committing or reinstalling (`gitCommitSha` in installed_plugins.json is only bookkeeping). Participants who install from GitHub get changes only after a push to `main` and a `marketplace update`.
-- **The tutorial's cover page is full** (version notes 0.7.5–0.9.0). Its page count is 37 since the install section; check for a blank page 3 after any cover edit. The guide must stay at 12 pages.
+- **The tutorial's cover page is full** (version notes 0.7.5–0.9.0). Its page count is 37 since the install section; check for a blank page 3 after any cover edit. The guide is 13 pages since the harness-vs-chat section; keep it there (a stray line can push it to 14), checking each rebuild's pages.
 
 - **History repo quirks.** The plugin's own `.gitignore` listed `docs` until 0.6.3, so those commits needed
   `git add -f docs`. The 0.6.1 zip had no tutorial, so `docs/meta-harness-Tutorial.docx` is deleted in 0.6.1 and
