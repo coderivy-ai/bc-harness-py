@@ -71,7 +71,8 @@ search_project is the real project the harness is exercised on.
 | Switching from an older local copy: the five-command sequence (uninstall, `marketplace remove beer-and-code`, `marketplace add coderivy-ai/bc-harness-py`, install, `marketplace list`) in both READMEs, the tutorial's install section and the guide's ch. 2 (commit e6c75f6, docs only) | 2026-12-09 |
 | 0.10.0: `/plan` checks every feature against the 12 production layers. Router "Production layers" section: §1 lists touched layers from signals; §3 checkpoint decides each (Operational Profile → drafted AC from its target, or `deferred`/`n/a` reason; no profile → ask in / not now / n/a with reason); never edits the profile. Specifier: layer ACs → requirements tagged `RNF-02 (L08)` + `### Production Layers` table. Planner: each `in` layer → ≥ 1 task (`**Layers**:` in PLAN, `Camadas:` in PHASES) + `## Production Layers` table. Clarifier: untabled touched layer → Gap. Router disk checks tested on good/broken samples (multi-layer tag bug fixed). Not run live. `docs/plans/production-layers.md` §12; tutorial 4.5 sentence; READMEs table row + "New in 0.10.0" | 2026-12-09 |
 | READMEs (EN and pt-BR): "Two windows" subsection in Workflow overview | 2026-11-30 |
-| Deck slide 6: architecture diagram | 2026-12-03 |
+| Deck slide 6: architecture diagram (slide 8 since 2026-12-09) | 2026-12-03 |
+| Deck slides 5-6, the harness vs an ad-hoc AI chat: "What a harness adds to an AI chat" (six cards with an "In a chat:" contrast line: decisions kept in files, invisible stack decided, checks it runs itself, a fresh session per phase, your scope and budget, a trail you can review) and "The invisible stack" figure (prototype 2 layers vs production 12, after CEIA-UFG p. 9; where /init, /plan and the phases handle them). Speaker notes on both; deck.js and retheme_brand.py in step; deck.js syntax-checked but not test-built (the scratchpad's pptxgenjs copy was wiped) | 2026-12-09 |
 
 **search_project, query-age feature.**
 - All 5 phases are done.
@@ -131,11 +132,11 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 - **Why the terminal output is the log to save:** the gate verdicts, the file list and the final report appear only there, not in `.phases/logs/`.
 - **Where it's documented:**
   - workshop guide: chapter 2 section and a chapter 7 tip;
-  - deck: slide 12;
+  - deck: slide 14;
   - tutorial: chapter 3 "Two windows", the cover paragraph, the 6.1 step 3 sentence, and a chapter 13 checklist row;
   - both READMEs.
 
-### Architecture slide (deck slide 6)
+### Architecture slide (deck slide 8, was 6)
 
 - **Source:** follows `docs/architecture.html`. Commands are thin routers (except `/init:*`, which interview you and write directly); 8 subagents; `venv-guard` PreToolUse hook (`hooks/hooks.json`); ralph.py outside Claude Code.
 - **Three areas:** the plugin, the terminal/ralph, and the project's files with what writes each. The left column shows You and Claude Desktop.
@@ -182,11 +183,11 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 | File | Purpose |
 |---|---|
 | `bc-harness-Workshop-Guide.docx` / `.pdf` | handout, 12 pp, built by `workshop-tutorial-build/build.py`; ch. 2 has the Claude Code install and the repo-based plugin install (backup `.before-install.docx/.pdf`) |
-| `bc-harness-Workshop.pptx` | deck, 26 slides; slide 6 architecture, slide 10 setup (install panel), slide 12 two windows, slide 22 review checklist (the setup slide is `slide9.xml` in the package: file names don't follow show order) |
+| `bc-harness-Workshop.pptx` | deck, 28 slides; slides 5-6 harness vs chat (cards, invisible stack), slide 8 architecture, slide 12 setup (install panel), slide 14 two windows, slide 24 review checklist (the setup slide is `slide9.xml` in the package: file names don't follow show order) |
 | `bc-harness-Workshop.before-*.pptx` | backups at each step (`-repo-install` is the newest) |
 | `bc-harness-Workshop - 2026-11-30.pptx`, `… - Copy.pptx` | the user's own copies; leave them alone |
 | `workshop-tutorial-build/build.py` (+ `build.before-*.py`) | guide text (tutlib helpers: H1/H2/P/TABLE/TIP/RULE/WARN/CODE) |
-| `workshop-tutorial-build/deck.js` | pptxgenjs source of the deck (has the two-window and architecture slides) |
+| `workshop-tutorial-build/deck.js` | pptxgenjs source of the deck (has the two-window, architecture and the two harness-vs-chat slides) |
 | `workshop-tutorial-build/figures.py` | `tracks()`, `architecture()`, `frame()`; also copies stages/gates from `../meta-harness-tutorial-build/fig/` |
 | `workshop-tutorial-build/figures_brand.py` | brand-palette versions: `fig/brand-{stages,gates,tracks,architecture}.png` |
 | `workshop-tutorial-build/retheme_brand.py`, `recolor_company.py` | post-theme fix-ups; figures are now found **by alt text**, not slide number |
@@ -231,7 +232,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
    install bc-harness-py@beer-and-code`). Keep caches and PDFs out of commits.
 
 1. **Before the workshop:** participants need read access to the private `coderivy-ai/bc-harness-py` (e.g. a coderivy-ai team), or `claude plugin marketplace add coderivy-ai/bc-harness-py` fails with "Repository not found". It installs the default branch `main`, not a tag; there is no option to pin one, and updates come with `claude plugin marketplace update beer-and-code`.
-2. **Deck: the advantages of the harness over ad-hoc chat** (the user's next request; slide 4 covers it briefly). Facts for it: `/init` forces an explicit decision on all 12 production layers (CEIA-UFG p. 9: the invisible stack is ~89% of the work) and builds and verifies the `in` ones; since 0.10.0 `/plan` does the same per feature. `/prepare` and `/ai-context` don't use the layers. Also: gates 0-3 + 2b, scope check, appetite, cost, specs as the source of truth, one fresh session per phase.
+2. ~~**Deck: the advantages of the harness over ad-hoc chat**~~ DONE 2026-12-09: slides 5-6. Possible next: the same argument in the guide or tutorial (not asked). Facts for it: `/init` forces an explicit decision on all 12 production layers (CEIA-UFG p. 9: the invisible stack is ~89% of the work) and builds and verifies the `in` ones; since 0.10.0 `/plan` does the same per feature. `/prepare` and `/ai-context` don't use the layers. Also: gates 0-3 + 2b, scope check, appetite, cost, specs as the source of truth, one fresh session per phase.
 3. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
 4. **Check the deck title on the presenting machine.** Slide 6's title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
 5. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
