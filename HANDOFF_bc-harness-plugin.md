@@ -1,6 +1,6 @@
 # Handoff — bc-harness-py plugin, its tutorials and workshop material
 
-Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0; plugin now lives in the bc-harness-py repo). Primary reader: a fresh Claude session.
+Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0; plugin lives in the bc-harness-py repo; install steps in the workshop material). Primary reader: a fresh Claude session.
 
 ## 1. How to use this file
 
@@ -26,7 +26,7 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0
 - **Installed plugin:** 0.9.0, from commit 35828c4, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.0/`
   (switched 2026-12-09: uninstall, `marketplace remove beer-and-code`, `marketplace add <bc-harness-py>`, install;
   settings.json `extraKnownMarketplaces` was rewritten to the new path by Claude Code). The install records the
-  repo's commit (`gitCommitSha` in installed_plugins.json), so commit before reinstalling.
+  repo's commit (`gitCommitSha` in installed_plugins.json), but the plugin loads in place from the folder (§6).
   - Users run ralph from there:
     ```bash
     .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.0/scripts/ralph.py" --step --input <PHASES.md>
@@ -65,6 +65,7 @@ search_project is the real project the harness is exercised on.
 | Gate 2b, named tests (`named_tests`, `missing_tests`, `check_named_tests`): after gate 2, every `test_…` on a pending task's Feature tests/Tests/Testes line (and lines under it) must exist (`def name(` in .py, word elsewhere), and every named test file. `--test-names fix` (default, user's choice) = fix cycle listing the misses; `warn`; `off`; `RALPH_TEST_NAMES`. Prompt asks for the plan's exact names; `/init:project-phases` template backticks names. Real-data check on search_project: recent plans 0 missing (query-age 0/20, query-gender 0/18); older plans show drift where code later changed (init plan 83/302, e.g. the HTTP API phases replaced by the in-process library) | 0.9.0 (2026-12-08) |
 | meta-harness tutorial updated for 0.7.0–0.7.4, plus the "two windows" section | 2026-11-30 |
 | Workshop guide (docx/pdf, 12 pp) and deck (26 slides, Coder Ivy brand template) for 0.7.4, plus the two-window routine | 2026-11-30 |
+| How to install Claude Code, and the plugin from the repo, in the workshop material. Guide ch. 2: native installer (Windows `irm https://claude.ai/install.ps1 \| iex`, macOS/Linux/WSL `curl -fsSL https://claude.ai/install.sh \| bash`), `claude --version`, `claude auth login`, `claude doctor`, npm with Node 22+; plugin via `claude plugin marketplace add coderivy-ai/bc-harness-py` + `install bc-harness-py@beer-and-code` (private repo: read access, git signed in). Deck slide 10 panel "Install Claude Code + plugin" (deck.js in step). Tutorial ch. 3: new section "Installing Claude Code and the plugin" (requirements + 5 steps, also winget/brew), tutorial now 37 pp. Commands checked against code.claude.com setup/quickstart docs and the local CLI (2.1.332); the repo install tested with a throwaway CLAUDE_CONFIG_DIR | 2026-12-09 |
 | READMEs (EN and pt-BR): "Two windows" subsection in Workflow overview | 2026-11-30 |
 | Deck slide 6: architecture diagram | 2026-12-03 |
 
@@ -158,7 +159,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 | `scripts/test_ralph_py.py` | red/green suite with a fake claude (104 passed, 1 skipped); `NamedTests`, `NamedTestsParsing` are 0.9.0; `SessionSummaryCommand` is 0.8.0 (the fake engine takes `events`); `ImplementationModel` is 0.7.8; `StrictMcp`, `SessionMcpArgs` are 0.7.7; `ScopeCheck`, `ScopeAreas` are 0.7.6; `CostAndTokens`, `UsageFormat` are 0.7.5 |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.9.0 |
 | `README.md`, `README.pt-BR.md` | "Fixed in 0.7.4" paragraphs, plus the "Two windows" subsection after Workflow overview |
-| `docs/meta-harness-Tutorial.docx` | copy of the tutorial (36 pp) |
+| `docs/meta-harness-Tutorial.docx` | copy of the tutorial (37 pp; committed 342db3c) |
 | `docs/architecture.html` | existing architecture page (mermaid); the slide-6 source of truth |
 | `HANDOFF_bc-harness-plugin.md` | this file |
 
@@ -166,7 +167,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 
 | File | Purpose |
 |---|---|
-| `meta-harness-Tutorial.docx` | master tutorial, 36 pp; Figure 3 is the architecture (rId60), Figures 4–8 renumbered. **Also the template that the workshop build unpacks** |
+| `meta-harness-Tutorial.docx` | master tutorial, 37 pp since 2026-12-09 (ch. 3 install section; backup `.before-install.docx`); copied to `meta-harness-Tutorial v0.9.0.docx/.pdf` and the repo's `docs/`; Figure 3 is the architecture (rId60), Figures 4–8 renumbered. **Also the template that the workshop build unpacks** |
 | `meta-harness-Tutorial.before-architecture.docx` | backup before the architecture figure |
 | `meta-harness-Tutorial v0.7.4.docx` / `.pdf` | snapshot equal to the master |
 | `meta-harness-Tutorial.before-desktop.docx` | backup before the two-window edit |
@@ -176,9 +177,9 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 
 | File | Purpose |
 |---|---|
-| `bc-harness-Workshop-Guide.docx` / `.pdf` | handout, 12 pp, built by `workshop-tutorial-build/build.py` |
-| `bc-harness-Workshop.pptx` | deck, 26 slides; slide 6 architecture, slide 12 two windows |
-| `bc-harness-Workshop.before-*.pptx` | backups at each step (`-architecture` is the newest) |
+| `bc-harness-Workshop-Guide.docx` / `.pdf` | handout, 12 pp, built by `workshop-tutorial-build/build.py`; ch. 2 has the Claude Code install and the repo-based plugin install (backup `.before-install.docx/.pdf`) |
+| `bc-harness-Workshop.pptx` | deck, 26 slides; slide 6 architecture, slide 10 setup (install panel), slide 12 two windows, slide 22 review checklist (the setup slide is `slide9.xml` in the package: file names don't follow show order) |
+| `bc-harness-Workshop.before-*.pptx` | backups at each step (`-repo-install` is the newest) |
 | `bc-harness-Workshop - 2026-11-30.pptx`, `… - Copy.pptx` | the user's own copies; leave them alone |
 | `workshop-tutorial-build/build.py` (+ `build.before-*.py`) | guide text (tutlib helpers: H1/H2/P/TABLE/TIP/RULE/WARN/CODE) |
 | `workshop-tutorial-build/deck.js` | pptxgenjs source of the deck (has the two-window and architecture slides) |
@@ -225,14 +226,18 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
    `--follow-tags`, then the user reinstalls (`claude plugin marketplace update beer-and-code`, `claude plugin
    install bc-harness-py@beer-and-code`). Keep caches and PDFs out of commits.
 
-1. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
-2. **Check the deck title on the presenting machine.** Slide 6's title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
-2. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
-3. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
-4. **The deferred plugin items** in section 2, only if the user asks.
-5. **Old `.phases/` files in a commit.** search_project's Phase 2 commit included `.phases/` files, likely tracked before the 0.7.1 exclude. This was never raised with the user. Offer `git rm -r --cached .phases` on a branch if it matters.
+1. **Before the workshop:** participants need read access to the private `coderivy-ai/bc-harness-py` (e.g. a coderivy-ai team), or `claude plugin marketplace add coderivy-ai/bc-harness-py` fails with "Repository not found". It installs the default branch `main`, not a tag; there is no option to pin one, and updates come with `claude plugin marketplace update beer-and-code`.
+2. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
+3. **Check the deck title on the presenting machine.** Slide 6's title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
+4. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
+5. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
+6. **The deferred plugin items** in section 2, only if the user asks.
+7. **Old `.phases/` files in a commit.** search_project's Phase 2 commit included `.phases/` files, likely tracked before the 0.7.1 exclude. This was never raised with the user. Offer `git rm -r --cached .phases` on a branch if it matters.
 
 ## 6. Gotchas & environment
+
+- **The installed plugin loads in place** from `GitHub/bc-harness-py`: edits take effect after `/reload-plugins` or a new session, without committing or reinstalling (`gitCommitSha` in installed_plugins.json is only bookkeeping). Participants who install from GitHub get changes only after a push to `main` and a `marketplace update`.
+- **The tutorial's cover page is full** (version notes 0.7.5–0.9.0). Its page count is 37 since the install section; check for a blank page 3 after any cover edit. The guide must stay at 12 pages.
 
 - **History repo quirks.** The plugin's own `.gitignore` listed `docs` until 0.6.3, so those commits needed
   `git add -f docs`. The 0.6.1 zip had no tutorial, so `docs/meta-harness-Tutorial.docx` is deleted in 0.6.1 and
