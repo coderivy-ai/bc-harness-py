@@ -25,7 +25,7 @@ Any check fails → halt with `precondition_failed: <reason>`. Never fabricate m
 
 1. `grep -n '\[NEEDS CLARIFICATION\]' <spec-path>`. Zero markers AND tier `light` → return "No ambiguities detected", done.
 2. Read the full SPEC and the cross-reference sources. Identify tier from `## Metadata`.
-3. Analyze each GEARS requirement for precision (exact trigger? verifiable action? binary AC?), contradictions (RF vs RF, RF vs RNF, RF vs contract), gaps in edge-case coverage, completeness of contracts (fields, error responses), and information lost between description/init-chain and SPEC.
+3. Analyze each GEARS requirement for precision (exact trigger? verifiable action? binary AC?), contradictions (RF vs RF, RF vs RNF, RF vs contract), gaps in edge-case coverage, completeness of contracts (fields, error responses), and information lost between description/init-chain and SPEC. Also check the `### Production Layers` table: a requirement that plainly touches a layer the table omits (a new public endpoint with no L08 or L11 row, new stored data with no L12 row) is a `Gap` — suggest the decision, never decide it.
 4. Return prioritized questions:
 
 ```

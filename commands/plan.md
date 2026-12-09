@@ -69,6 +69,23 @@ Tier defaults to offer: `light` → `phases=1 agent-minutes=30` · `standard` �
 - With `none` there is no phase limit.
 - Decisions recorded in an existing PHASES.md — the appetite line, every `appetite-override` and `no-go` line, and tasks marked `- [-]` (cut by the developer at ralph's decision point) — are developer decisions: a re-plan carries them over and never re-asks what they answer.
 
+## Production layers
+
+A feature adds work to production layers that its ACs rarely mention: a new endpoint needs throttling and logging, new data needs a backup. The init chain decides these for the whole project in the **Operational Profile** of `.spec/init/project-description.md`; this pipeline checks **every feature** against the same twelve layers, so a layer the feature touches is either covered by an AC or left out on purpose, with a reason — never skipped in silence.
+
+The twelve layers, with the ids and names the init chain uses: `L01 Frontend` · `L02 APIs & backend logic` · `L03 Database & storage` · `L04 Authentication & permissions` · `L05 Hosting & deploy` · `L06 CI/CD & versioning` · `L07 Security` · `L08 Rate limiting` · `L09 Cache & CDN` · `L10 Load balancing & scale` · `L11 Observability: logs & errors` · `L12 Availability & recovery`.
+
+**Touched layers** — from the description and the ACs (§1), list the layers the feature touches. Signals: a screen or component → L01; an endpoint, job or business rule → L02; a new table, field or stored file → L03; sign-in, roles or permissions → L04; a new service, container, env var or deploy setting → L05; a new pipeline step or dependency → L06; user input, uploads, secrets or calls to external services → L07; an endpoint that users or clients can call repeatedly → L08; repeated or public reads → L09; in-process state, long jobs or a stated peak → L10; a new flow whose failures must be traceable → L11; data that must survive an incident → L12. L01–L03 are usually covered by the functional ACs already; list them only when an AC is missing.
+
+**Decision per touched layer:**
+
+- **With an Operational Profile** (`grep -q '^## Operational Profile' .spec/init/project-description.md`) — the profile decides. `in` → draft one binary AC from the profile's target (e.g. profile L08 "in (login + API), 200 req/min per key" → "the new endpoint returns 429 with `Retry-After` past 200 requests per minute per key"), marked `(drafted, Lnn)`. `deferred` / `n/a` → no AC; show the profile's reason.
+- **Without one** (the project never ran `/init`, e.g. existing code prepared with `/ai-context` + `/prepare`) — ask, per touched layer: **in for this feature** (the developer gives the target, or accepts a drafted AC), **not now** (with a reason), or **n/a** (with a reason).
+
+The developer may decide differently for this feature than the profile does (e.g. throttle one endpoint although the profile defers L08). Record it for the feature; never edit `.spec/init/project-description.md` — if the project-wide decision changed, suggest re-running `/init:project-description`.
+
+Persist `layers` in pipeline context: each touched layer with its decision (`in` / `not now` / `n/a`), its AC ids or its reason, and its source (`profile` or `developer`).
+
 ## Flow
 
 ### 1 — Normalize input + pre-fetch
@@ -79,6 +96,7 @@ Resolve the description per the Input table. Then derive:
 - `acceptance_criteria[]` — extracted from the description when it carries explicit ACs/bullets; otherwise **draft** 3–7 binary ACs from the description and mark each `(drafted)`.
 - `slug` — kebab-case from the summary, ≤ 50 chars.
 - `tier` — per the table above (AC count proxy).
+- `layers_touched[]` — the production layers the feature touches (see Production layers).
 
 Single parallel probe batch (Bash `test -f` + Read only what exists):
 
@@ -98,7 +116,9 @@ Persist the resolved **paths** in pipeline context. Subsequent steps never re-pr
 
 Present `summary`, the ACs (drafted ones flagged), `slug`, and `tier`. The developer confirms or corrects. **Confirmed ACs become the source of truth for the SPEC** — this replaces the issue tracker. Do not delegate before confirmation.
 
-In the same batch, ask for the **appetite** (AskUserQuestion): the tier default (state its values), a custom budget, or **no budget** (`none`). An existing PHASES.md that already records an appetite answers this — do not re-ask. Persist the answer as `appetite` in pipeline context.
+In the same batch, present the **production layers** the feature touches — one line per layer: id and name, the profile's decision (or `no profile`), and for this feature the drafted AC or the reason it is left out — and ask for the decisions that are still open (see Production layers). Confirmed layer ACs join the confirmed ACs, each tagged with its `Lnn`. The developer may also add a layer the list missed.
+
+Also in the same batch, ask for the **appetite** (AskUserQuestion): the tier default (state its values), a custom budget, or **no budget** (`none`). An existing PHASES.md that already records an appetite answers this — do not re-ask. Persist the answer as `appetite` in pipeline context.
 
 ### 4 — Architecture gate
 
@@ -108,7 +128,7 @@ In the same batch, ask for the **appetite** (AskUserQuestion): the tier default 
 
 ### 5 — Delegate to `specifier`
 
-**Input** (paths + short prose, see Handoff budget): confirmed summary + ACs, `slug`, `tier`, architecture reference paths (or `missing` flag), init chain paths that exist, description file path when the input was a file.
+**Input** (paths + short prose, see Handoff budget): confirmed summary + ACs (layer ACs tagged `Lnn`), `layers` (touched layer → decision → AC ids or reason), `slug`, `tier`, architecture reference paths (or `missing` flag), init chain paths that exist, description file path when the input was a file.
 
 **Verify on disk** (yourself, Bash):
 
@@ -117,6 +137,9 @@ test -f .spec/features/[slug]/SPEC.md
 head -1 .spec/features/[slug]/SPEC.md | grep -q '^# SPEC:'
 grep -q '^## RIGID' .spec/features/[slug]/SPEC.md
 grep -q '^## TO BE' .spec/features/[slug]/SPEC.md
+# only when the feature touches layers: the layer table exists, and every layer it keeps `in` has a tagged requirement
+grep -q '^### Production Layers' .spec/features/[slug]/SPEC.md
+for l in <in-layer ids>; do grep -Eq "^- (RF|UI|RNF)-[0-9]+ \([^)]*\b$l\b[^)]*\)" .spec/features/[slug]/SPEC.md || echo "layer without a requirement: $l"; done
 ```
 
 **Human checkpoint** — present the returned summary (RF/UI/RNF count, marker count, tier); developer approves before proceeding. Scope grew beyond the confirmed ACs → stop and propose splitting.
@@ -135,7 +158,7 @@ Verify after resolve: `grep -c '\[NEEDS CLARIFICATION\]'` — remaining markers 
 
 ### 7 — Delegate to `planner`
 
-**Input**: SPEC.md path, architecture reference paths (or `missing` flag), `tier`, init chain paths that exist, `appetite` (`none` or the `phases=`/`agent-minutes=` values), and the existing PHASES.md path when re-planning (its recorded decisions are carried over).
+**Input**: SPEC.md path, architecture reference paths (or `missing` flag), `tier`, init chain paths that exist, `layers` (the `in` layer ids), `appetite` (`none` or the `phases=`/`agent-minutes=` values), and the existing PHASES.md path when re-planning (its recorded decisions are carried over).
 
 **`appetite_exceeded`** returned instead of artifacts → present the planner's needed phase count, the budget, and its cut candidates; ask the developer (AskUserQuestion): hammer the scope (back to §3 with fewer/deferred ACs), split the feature, or re-bet (new values + a mandatory reason, passed to the planner as an `appetite-override`). Re-delegate with the answer. Never raise the budget yourself.
 
@@ -159,6 +182,8 @@ grep -Eq '^## Phase [0-9]+: ' .spec/features/[slug]/PHASES.md
 # with a phase budget: active phases (not every task cut) <= the latest phases= value
 P=.spec/features/[slug]/PHASES.md
 A=$(grep -E '^<!-- appetite(-override)?: ' "$P" | grep -oE 'phases=[0-9]+' | tail -1 | cut -d= -f2)
+# every layer this feature keeps `in` is realised by >= 1 task (PLAN `**Layers**:` line, PHASES `Camadas:` line)
+for l in <in-layer ids>; do grep -Eq "Layers\*\*: .*\b$l\b" .spec/features/[slug]/PLAN.md || echo "layer without a task: $l"; grep -Eq "Camadas: .*\b$l\b" .spec/features/[slug]/PHASES.md || echo "layer missing from PHASES: $l"; done
 [ -z "$A" ] || [ "$(awk '/^## Phase [0-9]+: /{if(p&&(!t||l))n++;p=1;t=0;l=0;next} /^- \[/{t=1} /^- \[[ xX]\]/{l=1} END{if(p&&(!t||l))n++;print n+0}' "$P")" -le "$A" ]
 ```
 
@@ -177,6 +202,7 @@ Emit one table:
 | `.spec/features/[slug]/PHASES.md` | `created` / `updated` |
 | contract files | `created` / `skipped (light tier / no Contracts)` |
 | appetite | `phases=<N> agent-minutes=<M>` (active phases / budget) / `none` |
+| production layers | `in`: <ids> · not now / n/a: <ids> · source: profile / developer |
 
 Closing lines: unresolved markers count (when > 0), then the execution handoff — this command never implements; run:
 
@@ -198,6 +224,7 @@ python scripts/ralph.py --input .spec/features/[slug]/PHASES.md   # enforces the
 - **Never write application code.** The pipeline writes only under `.spec/features/[slug]/` (router itself only under `.handoff/`).
 - **No issue tracker** — the confirmed description + ACs are the source of truth; never invent an external reference.
 - Scope grows mid-planning → stop, propose splitting into smaller features and re-running `/plan` per slice.
+- **Production layers are decided, never skipped** — every touched layer ends `in` (with an AC), `not now` or `n/a` (with a reason). The pipeline never edits the init chain's Operational Profile.
 - **The appetite is the developer's bet** — optional (`none` is a valid answer), never raised by the pipeline; a re-bet is always an `appetite-override` line with the developer's reason.
 - Architecture references loaded → SPEC.md and PLAN.md MUST name those files and the concrete layering/delegation rules they impose. None available → warning, never silent.
 - **No git writes** — the developer reviews with `git diff` and commits manually.

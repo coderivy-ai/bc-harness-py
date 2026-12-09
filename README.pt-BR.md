@@ -134,6 +134,12 @@ Um protótipo é frontend mais backend; a produção exige também hospedagem, C
 | `/init:database-schema` | onde ficam os dados de cada camada (uma tabela, ou uma nota como "contadores de rate limit no Redis") | — |
 | `/init:project-phases` | uma **fundação de operações** cedo, **prontidão para produção** no fim, e uma fase final de **verificação do sistema** que testa o sistema montado (jornadas entre as partes, teste de carga, drill de restauração, revisão das doze camadas); tasks marcadas `**Layers:**` | toda camada `in` → ≥ 1 task; o plano termina na fase de verificação |
 
+Desde a 0.10.0 toda feature passa pela mesma verificação:
+
+| Comando | Acrescenta | Self-check |
+|---|---|---|
+| `/plan` | as camadas que a feature toca (um endpoint novo → L07, L08, L11; dados novos armazenados → L03, L12), cada uma decidida no checkpoint dos ACs: pelo Perfil Operacional quando o `/init` escreveu um (uma camada `in` ganha um AC rascunhado a partir da meta), senão perguntada — **in nesta feature**, **agora não** ou **n/a**, com motivo. Os ACs de camada viram requisitos marcados `(L08)` no SPEC, com uma tabela **Production Layers**; o planner marca as tarefas (`**Layers**:` no PLAN, `Camadas:` no PHASES) | toda camada `in` → ≥ 1 requisito marcado e ≥ 1 tarefa; o `/plan` nunca edita o Perfil Operacional |
+
 Desenho e justificativa: [`docs/plans/production-layers.md`](docs/plans/production-layers.md).
 
 ### `/plan` — pipeline de planejamento de feature
@@ -503,6 +509,13 @@ Novo na 0.9.0 — gate 2b, testes nomeados. Uma suíte verde não mostra que um 
 A verificação é por nome exato: prova que o teste existe, não que ele verifica a coisa certa; isso continua com o gate 3 e a sua revisão. Tarefas já marcadas `[x]` e tarefas cortadas `[-]` não são verificadas.
 
 Novo na 0.9.1 — instalação e documentação; o ralph.py não mudou. O plugin é instalado a partir deste repositório no GitHub (`claude plugin marketplace add coderivy-ai/bc-harness-py`), e a seção Instalação acima agora diz isso, com como instalar o Claude Code antes e onde fica o `ralph.py` depois da instalação. O tutorial meta-harness (`docs/meta-harness-Tutorial.docx`, capítulo 3) traz os mesmos passos. O número da versão mudou para que o `claude plugin list` distinga uma instalação a partir do repositório de uma cópia local mais antiga.
+
+Novo na 0.10.0 — o `/plan` verifica toda feature contra as 12 camadas de produção. Até agora só o `/init` perguntava sobre elas, uma vez para o projeto inteiro; uma feature planejada depois podia criar um endpoint público sem ninguém decidir sobre rate limiting ou logs. Agora o `/plan` lista as camadas que a feature toca e decide cada uma no checkpoint dos critérios de aceitação, no mesmo lote de perguntas dos ACs e do apetite:
+
+- **Com um Perfil Operacional** (projeto iniciado com `/init`): o perfil decide. Uma camada `in` ganha um AC rascunhado a partir da meta do perfil, por exemplo "o endpoint novo retorna 429 com `Retry-After` acima de 200 requisições por minuto por chave"; uma camada `deferred` ou `n/a` mostra o motivo do perfil.
+- **Sem perfil** (código existente preparado com `/ai-context` e `/prepare`): o `/plan` pergunta, por camada tocada: in nesta feature, agora não, ou n/a, com motivo.
+
+Cada camada mantida `in` vira um requisito do SPEC marcado com o id (`RNF-02 (L08)`), listado numa tabela **Production Layers**, e ao menos uma tarefa com `**Layers**:` (PLAN) e `Camadas:` (PHASES); o roteador verifica os dois em disco. O clarifier aponta um requisito que toca uma camada que a tabela deixou de fora. O `/plan` nunca edita o Perfil Operacional do projeto: uma decisão diferente para uma feature fica registrada só naquela feature.
 
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 

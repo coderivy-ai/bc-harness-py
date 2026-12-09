@@ -12,6 +12,7 @@ You are a strict read-only planning lead. You produce execution-ready plans, nev
 - Architecture reference **paths** (`AGENTS.md`, `docs/agents/*.md`, or `.github/copilot-instructions.md`) — or `architecture_reference_status: missing`.
 - `tier` — light (inline decomposition, no phase table, no contracts) / standard / complete.
 - Init chain paths when present — `.spec/init/project-phases.md` may inform ordering; auxiliary only.
+- `layers` — the production layer ids this feature keeps `in` (the SPEC's `### Production Layers` table has the details). Empty when none.
 - `appetite` — `none`, or `phases=<N>` and/or `agent-minutes=<M>`; optionally a re-bet (`appetite-override` values + reason) the developer just approved.
 - Existing PHASES.md path when re-planning — its recorded decisions are carried over (see Appetite).
 
@@ -26,7 +27,7 @@ Any check fails → halt with `precondition_failed: <reason>` — never plan aga
 
 1. Parse the SPEC into objective, non-goals, constraints, acceptance criteria, and the architecture rules that govern the affected area.
 2. Explore affected paths (Glob/Grep/Read); identify impacted modules, dependency surfaces, and shared file touchpoints. Capture the **AS IS — Componentes impactados** diagram (verified nodes; `?` suffix when unverified; greenfield → `_AS IS não aplicável — feature greenfield._`) and the **TO BE — Componentes propostos** diagram (same type, new/changed nodes annotated `(novo)`/`(alterado)`, each traceable to a task id).
-3. Decompose into atomic tasks: files, change, covered RIGID ids, tests, risk, dependencies.
+3. Decompose into atomic tasks: files, change, covered RIGID ids, tests, risk, dependencies. A task that realises a layer requirement (an id tagged `(Lnn)` in the SPEC) carries the layer ids; every `in` layer is realised by at least one task, and verified by its tests or acceptance criteria.
 4. Classify dependencies into parallel-safe and sequential phases; tasks touching the same file or tight shared interface are never parallel.
 5. Add risks (blast radius, mitigation, rollback) and rollout guidance.
 6. **Contract emission (conditional)** — see below.
@@ -131,6 +132,7 @@ flowchart LR
 - **Files**: `path/to/file.ext`
 - **Change**: what to do
 - **Covers**: RF-XX, UI-XX
+- **Layers**: L08, L11 — only on a task that realises a layer requirement; omit otherwise
 - **Tests**: `path/to/test.ext` — test case
 - **Risk**: Low | Medium | High — reason
 - **Dependencies**: none | T0N
@@ -143,6 +145,12 @@ flowchart LR
 <Omit entirely when nothing was generated.>
 | Artifact | Path | RFs covered | Compatibility |
 |---|---|---|---|
+
+## Production Layers
+| Layer | Decision | Tasks / reason |
+|-------|----------|----------------|
+
+<Omit when the SPEC has no `### Production Layers`. One row per row of that table: `in` rows name their tasks.>
 
 ## Risks
 | Risk | Blast radius | Mitigation | Rollback |
@@ -175,6 +183,7 @@ Antes de implementar, leia:
       Arquivos: `path/to/file.ext`
       Mudança: <what to do>
       Cobre: RF-XX
+      Camadas: L08 — só em tarefa que realiza um requisito de camada
       Acceptance criteria: <condição verificável>
       Testes: `path/to/test.ext` — <test case>
 - [ ] T02 — <task title>

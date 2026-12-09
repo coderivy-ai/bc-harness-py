@@ -161,6 +161,12 @@ A prototype is frontend plus backend; production also needs hosting, CI/CD, secu
 | `/init:database-schema` | where each layer's data lives (a table, or a note such as "rate-limit counters in Redis") | — |
 | `/init:project-phases` | an **operations foundation** early, **production readiness** late, and a final **system verification** phase that checks the assembled system (journeys across all parts, load test, restore drill, a review of all twelve layers); tasks tagged `**Layers:**` | every `in` layer → ≥ 1 task; the plan ends with the verification phase |
 
+Since 0.10.0 every feature gets the same check:
+
+| Command | Adds | Self-check |
+|---|---|---|
+| `/plan` | the layers the feature touches (a new endpoint → L07, L08, L11; new stored data → L03, L12), each decided at the AC checkpoint: from the Operational Profile when `/init` wrote one (an `in` layer gets a drafted AC from its target), otherwise asked — **in for this feature**, **not now** or **n/a**, with a reason. Layer ACs become requirements tagged `(L08)` in the SPEC, with a **Production Layers** table; the planner tags the tasks (`**Layers**:` in PLAN, `Camadas:` in PHASES) | every `in` layer → ≥ 1 tagged requirement and ≥ 1 task; the Operational Profile is never edited by `/plan` |
+
 Design and rationale: [`docs/plans/production-layers.md`](docs/plans/production-layers.md).
 
 ### `/plan` — feature planning pipeline
@@ -532,6 +538,13 @@ New in 0.9.0 — gate 2b, named tests. A green suite cannot show that a test the
 The check is by exact name: it proves a test exists, not that it asserts the right thing; that stays with gate 3 and your review. Tasks already marked `[x]` and cut tasks `[-]` are not checked.
 
 New in 0.9.1 — installation and documentation; ralph.py is unchanged. The plugin is installed from this GitHub repository (`claude plugin marketplace add coderivy-ai/bc-harness-py`), and the Installation section above now says so, with how to install Claude Code first and where `ralph.py` is after the install. The meta-harness tutorial (`docs/meta-harness-Tutorial.docx`, chapter 3) has the same steps. The version number changed so that `claude plugin list` tells an install from the repository apart from an older local copy.
+
+New in 0.10.0 — `/plan` checks every feature against the 12 production layers. Until now only `/init` asked about them, once for the whole project; a feature planned later could add a public endpoint without anyone deciding on its rate limiting or logging. Now `/plan` lists the layers the feature touches and decides each one at the acceptance-criteria checkpoint, in the same question batch as the ACs and the appetite:
+
+- **With an Operational Profile** (a project started with `/init`): the profile decides. An `in` layer gets a drafted AC from the profile's target, for example "the new endpoint returns 429 with `Retry-After` past 200 requests per minute per key"; a `deferred` or `n/a` layer shows the profile's reason.
+- **Without one** (existing code prepared with `/ai-context` and `/prepare`): `/plan` asks, per touched layer: in for this feature, not now, or n/a, with a reason.
+
+Each layer kept `in` becomes a SPEC requirement tagged with its id (`RNF-02 (L08)`), listed in a **Production Layers** table, and at least one task carrying `**Layers**:` (PLAN) and `Camadas:` (PHASES); the router checks both on disk. The clarifier flags a requirement that touches a layer the table leaves out. `/plan` never edits the project's Operational Profile: a different decision for one feature is recorded for that feature only.
 
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
