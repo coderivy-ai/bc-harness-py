@@ -10,7 +10,7 @@ You are the router and orchestrator for the planning pipeline. You normalize the
 
 ## Objective
 
-Produce a complete plan — formal SPEC (GEARS RIGID/FLEXIBLE), resolved clarifications, a phased task decomposition, and formal contracts when applicable — without writing application code. The pipeline stops before any implementation; the final PHASES.md is ready to be executed by `scripts/ralph.sh`.
+Produce a complete plan — formal SPEC (GEARS RIGID/FLEXIBLE), resolved clarifications, a phased task decomposition, and formal contracts when applicable — without writing application code. The pipeline stops before any implementation; the final PHASES.md is ready to be executed by ralph (`ralph.py` in the installed plugin).
 
 ## Pipeline
 
@@ -18,7 +18,7 @@ Produce a complete plan — formal SPEC (GEARS RIGID/FLEXIBLE), resolved clarifi
 |---|---|---|
 | §5 | `bc-harness-py:specifier` | `.spec/features/[slug]/SPEC.md` |
 | §6 (conditional) | `bc-harness-py:clarifier` | `SPEC.md` updated in-place |
-| §7 | `bc-harness-py:planner` | `.spec/features/[slug]/PLAN.md` + `PHASES.md` (view executável pelo `ralph.sh`) + optional `openapi.yaml` / `service.proto` / `asyncapi.yaml` |
+| §7 | `bc-harness-py:planner` | `.spec/features/[slug]/PLAN.md` + `PHASES.md` (view executável pelo ralph) + optional `openapi.yaml` / `service.proto` / `asyncapi.yaml` |
 
 ## Input — `$ARGUMENTS`
 
@@ -63,7 +63,7 @@ It is recorded as one line in PHASES.md, right under the generated-by line, outs
 | a budget | `<!-- appetite: phases=<N> agent-minutes=<M> -->` (either key may be omitted) |
 | no budget | `<!-- appetite: none -->` |
 
-Tier defaults to offer: `light` → `phases=1 agent-minutes=30` · `standard` → `phases=4 agent-minutes=120` · `complete` → `phases=8 agent-minutes=300`. `scripts/ralph.py` enforces it at run time (stops before a phase when the work is projected to blow through it, and asks); this pipeline enforces it at **planning** time:
+Tier defaults to offer: `light` → `phases=1 agent-minutes=30` · `standard` → `phases=4 agent-minutes=120` · `complete` → `phases=8 agent-minutes=300`. ralph (`ralph.py`) enforces it at run time (stops before a phase when the work is projected to blow through it, and asks); this pipeline enforces it at **planning** time:
 
 - A decomposition that needs more phases than `phases=<N>` is **never written past the budget**. The planner returns `appetite_exceeded`, and you put the choice to the developer: **hammer the scope** (drop or defer ACs, then re-plan), **split the feature** into smaller `/plan` runs, or **re-bet** (raise the budget; recorded as `<!-- appetite-override: phases=<N> agent-minutes=<M> reason="<why>" date=<YYYY-MM-DD> -->` under the appetite line — a reason is mandatory).
 - With `none` there is no phase limit.
@@ -170,7 +170,7 @@ head -1 .spec/features/[slug]/PLAN.md | grep -q '^# Implementation Plan'
 grep -q '^## Tasks' .spec/features/[slug]/PLAN.md
 grep -q '^## TO BE' .spec/features/[slug]/PLAN.md
 
-# PHASES.md — ralph.sh contract (same heading format as .spec/init/project-phases.md)
+# PHASES.md — ralph's contract (same heading format as .spec/init/project-phases.md)
 test -f .spec/features/[slug]/PHASES.md
 grep -Eq '^## Phase [0-9]+: ' .spec/features/[slug]/PHASES.md
 # only '## Phase N: ' level-2 headings allowed — anything else truncates a phase in ralph
@@ -204,12 +204,16 @@ Emit one table:
 | appetite | `phases=<N> agent-minutes=<M>` (active phases / budget) / `none` |
 | production layers | `in`: <ids> · not now / n/a: <ids> · source: profile / developer |
 
-Closing lines: unresolved markers count (when > 0), then the execution handoff — this command never implements; run:
+Closing lines: unresolved markers count (when > 0), then the execution handoff — this command never implements. Print the two next commands, ready to copy, with real paths (never a placeholder, never `./ralph.sh`, which the plugin does not install in projects):
+
+1. `/bc-harness-py:prepare --plan .spec/features/[slug]/PHASES.md` — validates the plan and dry-runs it.
+2. The ralph command. Locate `ralph.py` in the **installed plugin** — first that exists: `$CLAUDE_PLUGIN_ROOT/scripts/ralph.py`; `find ~/.claude/plugins/cache -path '*bc-harness-py*' -name ralph.py | sort -V | tail -1` (the cache keeps every installed version; take the newest). Never run a copy inside the project: a `scripts/ralph.py` or `ralph.py` there is an old copy that does not update with the plugin — mention it, so the developer can delete it. Only when no installed plugin is found, fall back to that project copy and say it may be stale. Python: the project's `.venv` interpreter when it exists (`.venv/Scripts/python.exe` on Windows, `.venv/bin/python` elsewhere), else `python`. Add `--no-git` when the project is not a git repository. On Windows print both paths in Windows form (`C:\Users\...`, e.g. via `cygpath -w`), since the developer runs the command in PowerShell or cmd:
 
 ```
-./ralph.sh .spec/features/[slug]/PHASES.md
-python scripts/ralph.py --input .spec/features/[slug]/PHASES.md   # enforces the appetite at run time
+"<python>" "<absolute path to the installed ralph.py>" --step --input .spec/features/[slug]/PHASES.md
 ```
+
+Say that the path names the plugin version, so after a plugin update the command must be taken again (or from `/prepare`).
 
 ## Handoff budget
 

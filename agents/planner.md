@@ -47,7 +47,7 @@ Rules: no generic types (`object`, `any`, `Map<String, Object>`) — every schem
 
 ## PHASES.md — ralph-executable view (always emitted)
 
-`.spec/features/[slug]/PHASES.md` is a 1:1 **view** of PLAN.md in the dialect `scripts/ralph.sh` parses — no new information, ever. PLAN.md stays the rich artifact for human review; PHASES.md is what the developer feeds to ralph: `./ralph.sh .spec/features/[slug]/PHASES.md`.
+`.spec/features/[slug]/PHASES.md` is a 1:1 **view** of PLAN.md in the dialect ralph (`ralph.py`, and `ralph.sh`) parses — no new information, ever. PLAN.md stays the rich artifact for human review; PHASES.md is what the developer feeds to ralph: `ralph.py --input .spec/features/[slug]/PHASES.md` (the router prints the full command).
 
 Format constraints (ralph's `split_phases` dictates them):
 
@@ -170,7 +170,7 @@ PHASES.md shape:
 ```markdown
 # Phases: [slug]
 
-Gerado por /plan a partir de PLAN.md — view executável para `./ralph.sh .spec/features/[slug]/PHASES.md`.
+Gerado por /plan a partir de PLAN.md — view executável pelo ralph (`ralph.py --input .spec/features/[slug]/PHASES.md`).
 <!-- appetite: phases=<N> agent-minutes=<M> -->
 
 ## Phase 1: <phase title>

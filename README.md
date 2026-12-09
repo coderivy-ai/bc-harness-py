@@ -546,6 +546,8 @@ New in 0.10.0 — `/plan` checks every feature against the 12 production layers.
 
 Each layer kept `in` becomes a SPEC requirement tagged with its id (`RNF-02 (L08)`), listed in a **Production Layers** table, and at least one task carrying `**Layers**:` (PLAN) and `Camadas:` (PHASES); the router checks both on disk. The clarifier flags a requirement that touches a layer the table leaves out. `/plan` never edits the project's Operational Profile: a different decision for one feature is recorded for that feature only.
 
+Fixed in 0.10.1: `/plan` ended by printing `./ralph.sh …` and `python scripts/ralph.py …`, and neither exists in a project: ralph lives in the installed plugin. It now prints the two real next steps — `/bc-harness-py:prepare --plan <PHASES.md>`, then the ralph command with the project's Python and the absolute path of `ralph.py` in the installed plugin (the newest cached version). `/prepare` now also takes `ralph.py` from the installed plugin first: a copy inside the project does not update with the plugin, so it is only a last resort, with a warning, and `/prepare` points it out so you can delete it.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)
