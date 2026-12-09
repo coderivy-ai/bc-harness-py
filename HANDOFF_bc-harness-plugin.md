@@ -1,6 +1,6 @@
 # Handoff — bc-harness-py plugin, its tutorials and workshop material
 
-Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0; plugin lives in the bc-harness-py repo; install steps in the workshop material). Primary reader: a fresh Claude session.
+Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.1; plugin lives in the bc-harness-py repo; install steps in the workshop material). Primary reader: a fresh Claude session.
 
 ## 1. How to use this file
 
@@ -23,13 +23,13 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.9.0
   ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 104 passed, 1 skipped (2026-12-08)
   bash test-venv-guard.sh ; bash test-ralph.sh ; bash check-shell.sh
   ```
-- **Installed plugin:** 0.9.0, from commit 35828c4, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.0/`
+- **Installed plugin:** 0.9.1, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.1/`
   (switched 2026-12-09: uninstall, `marketplace remove beer-and-code`, `marketplace add <bc-harness-py>`, install;
   settings.json `extraKnownMarketplaces` was rewritten to the new path by Claude Code). The install records the
   repo's commit (`gitCommitSha` in installed_plugins.json), but the plugin loads in place from the folder (§6).
   - Users run ralph from there:
     ```bash
-    .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.0/scripts/ralph.py" --step --input <PHASES.md>
+    .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.9.1/scripts/ralph.py" --step --input <PHASES.md>
     ```
   - After a source change, bump the version in both `.claude-plugin/plugin.json` and `marketplace.json`. Then the user reinstalls with `claude plugin marketplace update beer-and-code` and `claude plugin install bc-harness-py@beer-and-code`.
 - **Scratchpad:** older scripts live in this session's scratchpad: `C:\Users\lcgue\AppData\Local\Temp\claude\2353b1fd61d3eeef\7a685b22-86d1-4a7a-92d7-4d750f564d0b\scratchpad\`.
@@ -66,6 +66,8 @@ search_project is the real project the harness is exercised on.
 | meta-harness tutorial updated for 0.7.0–0.7.4, plus the "two windows" section | 2026-11-30 |
 | Workshop guide (docx/pdf, 12 pp) and deck (26 slides, Coder Ivy brand template) for 0.7.4, plus the two-window routine | 2026-11-30 |
 | How to install Claude Code, and the plugin from the repo, in the workshop material. Guide ch. 2: native installer (Windows `irm https://claude.ai/install.ps1 \| iex`, macOS/Linux/WSL `curl -fsSL https://claude.ai/install.sh \| bash`), `claude --version`, `claude auth login`, `claude doctor`, npm with Node 22+; plugin via `claude plugin marketplace add coderivy-ai/bc-harness-py` + `install bc-harness-py@beer-and-code` (private repo: read access, git signed in). Deck slide 10 panel "Install Claude Code + plugin" (deck.js in step). Tutorial ch. 3: new section "Installing Claude Code and the plugin" (requirements + 5 steps, also winget/brew), tutorial now 37 pp. Commands checked against code.claude.com setup/quickstart docs and the local CLI (2.1.332); the repo install tested with a throwaway CLAUDE_CONFIG_DIR | 2026-12-09 |
+| Where ralph.py is: guide ch. 2 "Where ralph is" adds that the version is part of the cache path, so after a `marketplace update` a saved command keeps running the old ralph; tutorial install section step 6 "Find ralph.py" (path, example command, don't edit the cache) | 2026-12-09 |
+| 0.9.1 (tag v0.9.1): installation and docs only, ralph.py unchanged. README Installation rewritten for the GitHub install (Claude Code first, `marketplace add coderivy-ai/bc-harness-py`, private repo, `main`, where ralph.py is, how to develop from a clone); "New in 0.9.1" in both READMEs; tutorial example path, guide version line, deck slide 1 and deck.js say 0.9.1. Bumped so `claude plugin list` tells a repo install apart from an older local copy | 2026-12-09 |
 | READMEs (EN and pt-BR): "Two windows" subsection in Workflow overview | 2026-11-30 |
 | Deck slide 6: architecture diagram | 2026-12-03 |
 
@@ -157,7 +159,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 |---|---|
 | `scripts/ralph.py` | phase loop, 0.9.0: `named_tests`, `missing_tests`, `check_named_tests` (gate 2b); 0.8.0: `SessionSummary`, `_summarize_events`, `build_summary`, `print_summary`; 0.7.8: `MODEL`, `session_model_args`; 0.7.7: `session_mcp_args`, `describe_mcp`; 0.7.6: `phase_areas`, `read_protected`, `scope_findings`, `scope_check`, `scope_prompt` (scope check); 0.7.5: `Usage`, `parse_json_reply`, `engine_mark`/`record_engine_time` (cost and tokens); 0.7.4 `restore_meta_lines` |
 | `scripts/test_ralph_py.py` | red/green suite with a fake claude (104 passed, 1 skipped); `NamedTests`, `NamedTestsParsing` are 0.9.0; `SessionSummaryCommand` is 0.8.0 (the fake engine takes `events`); `ImplementationModel` is 0.7.8; `StrictMcp`, `SessionMcpArgs` are 0.7.7; `ScopeCheck`, `ScopeAreas` are 0.7.6; `CostAndTokens`, `UsageFormat` are 0.7.5 |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.9.0 |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.9.1 |
 | `README.md`, `README.pt-BR.md` | "Fixed in 0.7.4" paragraphs, plus the "Two windows" subsection after Workflow overview |
 | `docs/meta-harness-Tutorial.docx` | copy of the tutorial (37 pp; committed 342db3c) |
 | `docs/architecture.html` | existing architecture page (mermaid); the slide-6 source of truth |
@@ -275,7 +277,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 ## Takeaways
 
 - The plugin lives in `GitHub/bc-harness-py/` = `coderivy-ai/bc-harness-py` (tags v0.3.6–v0.9.0), and is installed from there.
-- The plugin is at 0.9.0 (gate 2b named tests, `--test-names fix`; 0.8.0 `--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
+- The plugin is at 0.9.1 (install docs; 0.9.0 gate 2b named tests, `--test-names fix`; 0.8.0 `--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
 - The budget only grows through a re-bet the developer records; ralph undoes any silent change.
 - The deck is edited by XML, never rebuilt, and `deck.js` is kept in step.
 - The tutorial is also the workshop guide's template: edit one, rebuild and check the other.

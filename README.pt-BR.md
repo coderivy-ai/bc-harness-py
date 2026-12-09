@@ -52,14 +52,29 @@ Enquanto o ralph roda, peça à sessão do Desktop apenas que **leia**: dois age
 
 ## Instalação
 
-Esta pasta é ao mesmo tempo um plugin de Claude Code (`.claude-plugin/plugin.json`, nome `bc-harness-py`) e o seu próprio marketplace (`.claude-plugin/marketplace.json`, nome `beer-and-code`). Instale uma vez por máquina, a partir de uma cópia local desta pasta:
+Este repositório é ao mesmo tempo um plugin de Claude Code (`.claude-plugin/plugin.json`, nome `bc-harness-py`) e o seu próprio marketplace (`.claude-plugin/marketplace.json`, nome `beer-and-code`). Antes, é preciso o Claude Code instalado e com login feito:
 
 ```
-/plugin marketplace add <caminho desta pasta>
-/plugin install bc-harness-py@beer-and-code
+# Windows (PowerShell)
+irm https://claude.ai/install.ps1 | iex
+# macOS, Linux ou WSL
+curl -fsSL https://claude.ai/install.sh | bash
+# depois, em qualquer sistema
+claude auth login
 ```
 
-ou, pelo terminal: `claude plugin marketplace add "<caminho>"` e depois `claude plugin install bc-harness-py@beer-and-code`. Reinicie o Claude Code em seguida. O plugin é copiado para `~/.claude/plugins/cache/`, então a pasta não é necessária em tempo de execução; para receber mudanças feitas nela, aumente a versão nos dois JSON e rode `claude plugin marketplace update beer-and-code` + `claude plugin update bc-harness-py@beer-and-code`.
+Depois instale o plugin uma vez por máquina, a partir deste repositório no GitHub:
+
+```
+claude plugin marketplace add coderivy-ai/bc-harness-py
+claude plugin install bc-harness-py@beer-and-code
+```
+
+O repositório é privado: sua conta do GitHub precisa de acesso de leitura, e o git precisa estar autenticado no GitHub, porque o Claude Code o clona com git. É instalada a branch padrão, `main`. Reinicie o Claude Code em seguida e digite `/bc-harness-py:` para ver os comandos. `claude plugin list` mostra a versão instalada. Para receber uma versão nova, rode `claude plugin marketplace update beer-and-code` e reinicie.
+
+O plugin é copiado para `~/.claude/plugins/cache/beer-and-code/bc-harness-py/<versão>/`, onde fica o `scripts/ralph.py` (o `/prepare` mostra o comando exato do ralph para cada projeto). Cada versão ganha a própria pasta, então depois de uma atualização um comando do ralph salvo continua apontando para a antiga.
+
+Para trabalhar no próprio plugin, clone este repositório e adicione o marketplace a partir do clone (`claude plugin marketplace add "<caminho do clone>"`): o plugin passa a ser carregado da pasta, e as edições valem depois de `/reload-plugins`.
 
 Os comandos ficam disponíveis com namespace: `/bc-harness-py:init`, `/bc-harness-py:plan`, `/bc-harness-py:prepare`, etc. (nesta documentação, abreviados sem o namespace).
 
@@ -474,6 +489,8 @@ Novo na 0.9.0 — gate 2b, testes nomeados. Uma suíte verde não mostra que um 
 `--test-names fix` (o padrão) transforma a falta num ciclo de correção: o prompt da próxima tentativa lista os testes que faltam e pede que o agente os escreva com exatamente esses nomes, ou renomeie um teste que exista com outro nome. Se continuarem faltando depois das novas tentativas, a fase falha e fica pendente, como com uma suíte vermelha. `--test-names warn` informa a falta (também no log da fase e no relatório final) e segue para o gate 3; `off` desliga a verificação. `RALPH_TEST_NAMES` faz o mesmo. O prompt da fase agora pede que o agente nomeie cada teste exatamente como a fase lista, e o `/init:project-phases` escreve os nomes de teste entre crases.
 
 A verificação é por nome exato: prova que o teste existe, não que ele verifica a coisa certa; isso continua com o gate 3 e a sua revisão. Tarefas já marcadas `[x]` e tarefas cortadas `[-]` não são verificadas.
+
+Novo na 0.9.1 — instalação e documentação; o ralph.py não mudou. O plugin é instalado a partir deste repositório no GitHub (`claude plugin marketplace add coderivy-ai/bc-harness-py`), e a seção Instalação acima agora diz isso, com como instalar o Claude Code antes e onde fica o `ralph.py` depois da instalação. O tutorial meta-harness (`docs/meta-harness-Tutorial.docx`, capítulo 3) traz os mesmos passos. O número da versão mudou para que o `claude plugin list` distinga uma instalação a partir do repositório de uma cópia local mais antiga.
 
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 

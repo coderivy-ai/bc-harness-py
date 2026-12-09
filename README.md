@@ -79,14 +79,29 @@ While ralph is running, ask the Desktop session only to **read**: two agents edi
 
 ## Installation
 
-This folder is both a Claude Code plugin (`.claude-plugin/plugin.json`, name `bc-harness-py`) and its own marketplace (`.claude-plugin/marketplace.json`, name `beer-and-code`). Install once per machine, from a local copy of this folder:
+This repository is both a Claude Code plugin (`.claude-plugin/plugin.json`, name `bc-harness-py`) and its own marketplace (`.claude-plugin/marketplace.json`, name `beer-and-code`). You need Claude Code first, signed in:
 
 ```
-/plugin marketplace add <path to this folder>
-/plugin install bc-harness-py@beer-and-code
+# Windows (PowerShell)
+irm https://claude.ai/install.ps1 | iex
+# macOS, Linux or WSL
+curl -fsSL https://claude.ai/install.sh | bash
+# then, on any system
+claude auth login
 ```
 
-or, from a terminal: `claude plugin marketplace add "<path>"` then `claude plugin install bc-harness-py@beer-and-code`. Restart Claude Code afterwards. The plugin is copied into `~/.claude/plugins/cache/`, so the folder is not needed at runtime; to pick up changes to it, bump the version in both JSON files and run `claude plugin marketplace update beer-and-code` + `claude plugin update bc-harness-py@beer-and-code`.
+Then install the plugin once per machine, from this GitHub repository:
+
+```
+claude plugin marketplace add coderivy-ai/bc-harness-py
+claude plugin install bc-harness-py@beer-and-code
+```
+
+The repository is private: your GitHub account needs read access, and git must be signed in to GitHub, because Claude Code clones it with git. It installs the default branch, `main`. Restart Claude Code afterwards and type `/bc-harness-py:` to see the commands. `claude plugin list` shows the installed version. To get a newer version, run `claude plugin marketplace update beer-and-code` and restart.
+
+The plugin is copied to `~/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/`, which is where `scripts/ralph.py` is (`/prepare` prints the exact ralph command for a project). Each version gets its own folder, so after an update a saved ralph command still points at the old one.
+
+To work on the plugin itself, clone this repository and add the marketplace from the clone instead (`claude plugin marketplace add "<path to the clone>"`): the plugin then loads from the folder, and edits take effect after `/reload-plugins`.
 
 Commands are namespaced: `/bc-harness-py:init`, `/bc-harness-py:plan`, `/bc-harness-py:prepare`, etc. (abbreviated without the namespace throughout this document).
 
@@ -503,6 +518,8 @@ New in 0.9.0 — gate 2b, named tests. A green suite cannot show that a test the
 `--test-names fix` (the default) turns a miss into a fix cycle: the next attempt's prompt lists the missing tests and asks the agent to write them under exactly those names, or to rename a test that exists under another name. If they are still missing after the retries, the phase fails and stays pending, as with a red suite. `--test-names warn` reports the miss (also in the phase log and the final report) and goes on to gate 3; `off` skips the check. `RALPH_TEST_NAMES` does the same. The phase prompt now asks the agent to name every test exactly as the phase lists it, and `/init:project-phases` writes test names in backticks.
 
 The check is by exact name: it proves a test exists, not that it asserts the right thing; that stays with gate 3 and your review. Tasks already marked `[x]` and cut tasks `[-]` are not checked.
+
+New in 0.9.1 — installation and documentation; ralph.py is unchanged. The plugin is installed from this GitHub repository (`claude plugin marketplace add coderivy-ai/bc-harness-py`), and the Installation section above now says so, with how to install Claude Code first and where `ralph.py` is after the install. The meta-harness tutorial (`docs/meta-harness-Tutorial.docx`, chapter 3) has the same steps. The version number changed so that `claude plugin list` tells an install from the repository apart from an older local copy.
 
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
