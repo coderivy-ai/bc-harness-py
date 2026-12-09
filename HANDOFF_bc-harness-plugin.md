@@ -46,6 +46,11 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.10.
 
 search_project is the real project the harness is exercised on.
 
+**Changes on 2026-12-09** (details in the DONE table below and in §4):
+- **Version history:** `coderivy-ai/bc-harness-py` (private) built from `bc-harness-archive/`, one commit + tag per version; the plugin now lives in `GitHub/bc-harness-py/` and is installed from it (the old `beer-and-code-harness-python/` is a stale copy).
+- **0.9.1:** install-from-GitHub docs (README Installation, the switch sequence for old local installs, where `ralph.py` is). **0.10.0:** `/plan` checks every feature against the 12 production layers (tags v0.9.1, v0.10.0).
+- **Workshop material:** how to install Claude Code and the plugin (guide ch. 2, deck slide 12, tutorial ch. 3); the harness vs an ad-hoc AI chat (deck slides 5-6, guide ch. 1, tutorial ch. 1, with the invisible-stack figure after CEIA-UFG p. 9). Deck 28 slides, guide 13 pp, tutorial 38 pp.
+
 **DONE**
 
 | Item | Version / date |
@@ -232,13 +237,14 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
    install bc-harness-py@beer-and-code`). Keep caches and PDFs out of commits.
 
 1. **Before the workshop:** participants need read access to the private `coderivy-ai/bc-harness-py` (e.g. a coderivy-ai team), or `claude plugin marketplace add coderivy-ai/bc-harness-py` fails with "Repository not found". It installs the default branch `main`, not a tag; there is no option to pin one, and updates come with `claude plugin marketplace update beer-and-code`.
-2. ~~**Deck: the advantages of the harness over ad-hoc chat**~~ DONE 2026-12-09: slides 5-6. Possible next: the same argument in the guide or tutorial (not asked). Facts for it: `/init` forces an explicit decision on all 12 production layers (CEIA-UFG p. 9: the invisible stack is ~89% of the work) and builds and verifies the `in` ones; since 0.10.0 `/plan` does the same per feature. `/prepare` and `/ai-context` don't use the layers. Also: gates 0-3 + 2b, scope check, appetite, cost, specs as the source of truth, one fresh session per phase.
-3. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
-4. **Check the deck title on the presenting machine.** Slide 6's title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
-5. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
-6. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
-7. **The deferred plugin items** in section 2, only if the user asks.
-8. **Old `.phases/` files in a commit.** search_project's Phase 2 commit included `.phases/` files, likely tracked before the 0.7.1 exclude. This was never raised with the user. Offer `git rm -r --cached .phases` on a branch if it matters.
+2. ~~**Deck: the advantages of the harness over ad-hoc chat**~~ DONE 2026-12-09: deck slides 5-6, guide ch. 1 (Figure 4), tutorial ch. 1 (Figure 4). Facts for it: `/init` forces an explicit decision on all 12 production layers (CEIA-UFG p. 9: the invisible stack is ~89% of the work) and builds and verifies the `in` ones; since 0.10.0 `/plan` does the same per feature. `/prepare` and `/ai-context` don't use the layers. Also: gates 0-3 + 2b, scope check, appetite, cost, specs as the source of truth, one fresh session per phase.
+3. **Try 0.10.0's layer check on a real feature.** `/plan`'s new checkpoint has not run live (it needs the interactive question batch). On search_project, which has an Operational Profile: does it list the right layers, draft ACs from the profile, and produce `(Lnn)` requirements and `Layers:`/`Camadas:` tasks that pass its disk checks?
+4. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
+5. **Check the deck title on the presenting machine.** The architecture slide's (now slide 8) title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
+6. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
+7. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
+8. **The deferred plugin items** in section 2, only if the user asks.
+9. **Old `.phases/` files in a commit.** search_project's Phase 2 commit included `.phases/` files, likely tracked before the 0.7.1 exclude. This was never raised with the user. Offer `git rm -r --cached .phases` on a branch if it matters.
 
 ## 6. Gotchas & environment
 
@@ -280,7 +286,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## Takeaways
 
-- The plugin lives in `GitHub/bc-harness-py/` = `coderivy-ai/bc-harness-py` (tags v0.3.6–v0.9.0), and is installed from there.
+- The plugin lives in `GitHub/bc-harness-py/` = `coderivy-ai/bc-harness-py` (tags v0.3.6–v0.10.0), and is installed from there.
 - The plugin is at 0.10.0 (`/plan` checks the 12 production layers per feature; 0.9.1 install docs; 0.9.0 gate 2b named tests, `--test-names fix`; 0.8.0 `--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
 - The budget only grows through a re-bet the developer records; ralph undoes any silent change.
 - The deck is edited by XML, never rebuilt, and `deck.js` is kept in step.
