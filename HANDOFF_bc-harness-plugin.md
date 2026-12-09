@@ -1,6 +1,6 @@
 # Handoff — bc-harness-py plugin, its tutorials and workshop material
 
-Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.10.0; plugin lives in the bc-harness-py repo; install steps in the workshop material). Primary reader: a fresh Claude session.
+Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.10.2; plugin lives in the bc-harness-py repo; install steps in the workshop material). Primary reader: a fresh Claude session.
 
 ## 1. How to use this file
 
@@ -23,13 +23,14 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.10.
   ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 104 passed, 1 skipped (2026-12-08)
   bash test-venv-guard.sh ; bash test-ralph.sh ; bash check-shell.sh
   ```
-- **Installed plugin:** 0.10.0, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.10.0/`
+- **Installed plugin:** 0.10.2, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.10.2/`
   (switched 2026-12-09: uninstall, `marketplace remove beer-and-code`, `marketplace add <bc-harness-py>`, install;
   settings.json `extraKnownMarketplaces` was rewritten to the new path by Claude Code). The install records the
   repo's commit (`gitCommitSha` in installed_plugins.json), but the plugin loads in place from the folder (§6).
-  - Users run ralph from there:
+  - Users run ralph from there, with one portable line (the user runs it in Git Bash; the same line works in
+    PowerShell, both expand `$HOME` and accept `/`):
     ```bash
-    .venv/Scripts/python.exe "C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.10.0/scripts/ralph.py" --step --input <PHASES.md>
+    .venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/0.10.2/scripts/ralph.py" --step --input <PHASES.md>
     ```
   - After a source change, bump the version in both `.claude-plugin/plugin.json` and `marketplace.json`. Then the user reinstalls with `claude plugin marketplace update beer-and-code` and `claude plugin install bc-harness-py@beer-and-code`.
 - **Scratchpad:** older scripts live in this session's scratchpad: `C:\Users\lcgue\AppData\Local\Temp\claude\2353b1fd61d3eeef\7a685b22-86d1-4a7a-92d7-4d750f564d0b\scratchpad\`.
@@ -48,7 +49,7 @@ search_project is the real project the harness is exercised on.
 
 **Changes on 2026-12-09** (details in the DONE table below and in §4):
 - **Version history:** `coderivy-ai/bc-harness-py` (private) built from `bc-harness-archive/`, one commit + tag per version; the plugin now lives in `GitHub/bc-harness-py/` and is installed from it (the old `beer-and-code-harness-python/` is a stale copy).
-- **0.9.1:** install-from-GitHub docs (README Installation, the switch sequence for old local installs, where `ralph.py` is). **0.10.0:** `/plan` checks every feature against the 12 production layers (tags v0.9.1, v0.10.0).
+- **0.9.1:** install-from-GitHub docs (README Installation, the switch sequence for old local installs, where `ralph.py` is). **0.10.0:** `/plan` checks every feature against the 12 production layers. **0.10.1 / 0.10.2:** `/plan` and `/prepare` print a ralph command that exists — `ralph.py` from the installed plugin, as one portable line (tags v0.9.1–v0.10.2).
 - **Workshop material:** how to install Claude Code and the plugin (guide ch. 2, deck slide 12, tutorial ch. 3); the harness vs an ad-hoc AI chat (deck slides 5-6, guide ch. 1, tutorial ch. 1, with the invisible-stack figure after CEIA-UFG p. 9). Deck 28 slides, guide 13 pp, tutorial 38 pp.
 
 **DONE**
@@ -75,6 +76,8 @@ search_project is the real project the harness is exercised on.
 | 0.9.1 (tag v0.9.1): installation and docs only, ralph.py unchanged. README Installation rewritten for the GitHub install (Claude Code first, `marketplace add coderivy-ai/bc-harness-py`, private repo, `main`, where ralph.py is, how to develop from a clone); "New in 0.9.1" in both READMEs; tutorial example path, guide version line, deck slide 1 and deck.js say 0.9.1. Bumped so `claude plugin list` tells a repo install apart from an older local copy | 2026-12-09 |
 | Switching from an older local copy: the five-command sequence (uninstall, `marketplace remove beer-and-code`, `marketplace add coderivy-ai/bc-harness-py`, install, `marketplace list`) in both READMEs, the tutorial's install section and the guide's ch. 2 (commit e6c75f6, docs only) | 2026-12-09 |
 | 0.10.0: `/plan` checks every feature against the 12 production layers. Router "Production layers" section: §1 lists touched layers from signals; §3 checkpoint decides each (Operational Profile → drafted AC from its target, or `deferred`/`n/a` reason; no profile → ask in / not now / n/a with reason); never edits the profile. Specifier: layer ACs → requirements tagged `RNF-02 (L08)` + `### Production Layers` table. Planner: each `in` layer → ≥ 1 task (`**Layers**:` in PLAN, `Camadas:` in PHASES) + `## Production Layers` table. Clarifier: untabled touched layer → Gap. Router disk checks tested on good/broken samples (multi-layer tag bug fixed). Not run live. `docs/plans/production-layers.md` §12; tutorial 4.5 sentence; READMEs table row + "New in 0.10.0" | 2026-12-09 |
+| 0.10.1 (tag v0.10.1): `/plan` ended with `./ralph.sh …` and `python scripts/ralph.py …`, neither of which exists in a project. It now prints `/bc-harness-py:prepare --plan <PHASES.md>` and the ralph command with `ralph.py` from the installed plugin (`$CLAUDE_PLUGIN_ROOT`, else the newest cached version via `sort -V`, which puts 0.10.0 above 0.9.1). `/prepare` also prefers the installed plugin; a project copy is a last resort, with a warning. The planner's PHASES.md header names `ralph.py --input`, not `./ralph.sh` | 2026-12-09 |
+| 0.10.2 (tag v0.10.2): the printed ralph command is one portable line — forward slashes, `"$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py"`, `.venv/Scripts/python.exe` — because the user runs ralph in Git Bash and 0.10.1 printed Windows backslash paths. Tested in Git Bash and PowerShell. Tutorial step 6 example, guide and deck version lines updated (backups `.before-0.10.2`) | 2026-12-09 |
 | READMEs (EN and pt-BR): "Two windows" subsection in Workflow overview | 2026-11-30 |
 | Deck slide 6: architecture diagram (slide 8 since 2026-12-09) | 2026-12-03 |
 | Deck slides 5-6, the harness vs an ad-hoc AI chat: "What a harness adds to an AI chat" (six cards with an "In a chat:" contrast line: decisions kept in files, invisible stack decided, checks it runs itself, a fresh session per phase, your scope and budget, a trail you can review) and "The invisible stack" figure (prototype 2 layers vs production 12, after CEIA-UFG p. 9; where /init, /plan and the phases handle them). Speaker notes on both; deck.js and retheme_brand.py in step; deck.js syntax-checked but not test-built (the scratchpad's pptxgenjs copy was wiped) | 2026-12-09 |
@@ -167,7 +170,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 |---|---|
 | `scripts/ralph.py` | phase loop, 0.9.0: `named_tests`, `missing_tests`, `check_named_tests` (gate 2b); 0.8.0: `SessionSummary`, `_summarize_events`, `build_summary`, `print_summary`; 0.7.8: `MODEL`, `session_model_args`; 0.7.7: `session_mcp_args`, `describe_mcp`; 0.7.6: `phase_areas`, `read_protected`, `scope_findings`, `scope_check`, `scope_prompt` (scope check); 0.7.5: `Usage`, `parse_json_reply`, `engine_mark`/`record_engine_time` (cost and tokens); 0.7.4 `restore_meta_lines` |
 | `scripts/test_ralph_py.py` | red/green suite with a fake claude (104 passed, 1 skipped); `NamedTests`, `NamedTestsParsing` are 0.9.0; `SessionSummaryCommand` is 0.8.0 (the fake engine takes `events`); `ImplementationModel` is 0.7.8; `StrictMcp`, `SessionMcpArgs` are 0.7.7; `ScopeCheck`, `ScopeAreas` are 0.7.6; `CostAndTokens`, `UsageFormat` are 0.7.5 |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.10.0 |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.10.2 |
 | `README.md`, `README.pt-BR.md` | "Fixed in 0.7.4" paragraphs, plus the "Two windows" subsection after Workflow overview |
 | `docs/meta-harness-Tutorial.docx` | copy of the tutorial (38 pp) |
 | `docs/architecture.html` | existing architecture page (mermaid); the slide-6 source of truth |
@@ -238,13 +241,14 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 1. **Before the workshop:** participants need read access to the private `coderivy-ai/bc-harness-py` (e.g. a coderivy-ai team), or `claude plugin marketplace add coderivy-ai/bc-harness-py` fails with "Repository not found". It installs the default branch `main`, not a tag; there is no option to pin one, and updates come with `claude plugin marketplace update beer-and-code`.
 2. ~~**Deck: the advantages of the harness over ad-hoc chat**~~ DONE 2026-12-09: deck slides 5-6, guide ch. 1 (Figure 4), tutorial ch. 1 (Figure 4). Facts for it: `/init` forces an explicit decision on all 12 production layers (CEIA-UFG p. 9: the invisible stack is ~89% of the work) and builds and verifies the `in` ones; since 0.10.0 `/plan` does the same per feature. `/prepare` and `/ai-context` don't use the layers. Also: gates 0-3 + 2b, scope check, appetite, cost, specs as the source of truth, one fresh session per phase.
-3. **Try 0.10.0's layer check on a real feature.** `/plan`'s new checkpoint has not run live (it needs the interactive question batch). On search_project, which has an Operational Profile: does it list the right layers, draft ACs from the profile, and produce `(Lnn)` requirements and `Layers:`/`Camadas:` tasks that pass its disk checks?
-4. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
-5. **Check the deck title on the presenting machine.** The architecture slide's (now slide 8) title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
-6. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
-7. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
-8. **The deferred plugin items** in section 2, only if the user asks.
-9. **Old `.phases/` files in a commit.** search_project's Phase 2 commit included `.phases/` files, likely tracked before the 0.7.1 exclude. This was never raised with the user. Offer `git rm -r --cached .phases` on a branch if it matters.
+3. **search_project's stale `scripts/ralph.py`** (committed 2026-11-12, older than 0.6.4). Nothing in the plugin picks it since 0.10.1, but suggest the user delete it so it is never run by hand. The user's file: ask first.
+4. **Try 0.10.0's layer check on a real feature.** `/plan`'s new checkpoint has not run live (it needs the interactive question batch). On search_project, which has an Operational Profile: does it list the right layers, draft ACs from the profile, and produce `(Lnn)` requirements and `Layers:`/`Camadas:` tasks that pass its disk checks?
+5. **Remaining harness gap** (lower priority, user picks): container/worktree isolation docs (see the gap analysis above). Tutorial/guide/deck mention 0.7.6–0.9.0 only briefly: tutorial cover sentences (all on the cover page, which is full — the next note must go elsewhere or a blank page 3 appears) plus notes in 6.1 (--summary) and 6.2 (scope check, gate 2b); guide checklist row "ralph checks the names (gate 2b)" (guide must stay 12 pp); deck slide 1 version and slide 22 checklist line. Backups `*.before-0.7.6` … `*.before-0.9.0` (.docx/.pptx) sit in GitHub/; edit scripts `edit_tutorial_076.py` … `_090.py` are in the session scratchpad (may be gone).
+6. **Check the deck title on the presenting machine.** The architecture slide's (now slide 8) title renders as "plug in" in the PowerPoint export; the XML text is "plugin". It's probably the template's title styling with Red Hat Display. Ask the user before changing anything.
+7. ~~Architecture in the tutorial and guide~~ DONE 2026-12-03: tutorial Figure 3 (ch. 1 "How the harness is built"), guide Figure 2 (ch. 1 "How the pieces fit together"). Scratchpad script: `edit_tutorial_architecture.py`.
+8. **Restart the search_project API.** If deployed, it needs a restart or redeploy for query age, with `QUERY_AWARE=true`. That's the user's action.
+9. **The deferred plugin items** in section 2, only if the user asks.
+10. **Old `.phases/` files in a commit.** search_project's Phase 2 commit included `.phases/` files, likely tracked before the 0.7.1 exclude. This was never raised with the user. Offer `git rm -r --cached .phases` on a branch if it matters.
 
 ## 6. Gotchas & environment
 
@@ -286,8 +290,8 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## Takeaways
 
-- The plugin lives in `GitHub/bc-harness-py/` = `coderivy-ai/bc-harness-py` (tags v0.3.6–v0.10.0), and is installed from there.
-- The plugin is at 0.10.0 (`/plan` checks the 12 production layers per feature; 0.9.1 install docs; 0.9.0 gate 2b named tests, `--test-names fix`; 0.8.0 `--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
+- The plugin lives in `GitHub/bc-harness-py/` = `coderivy-ai/bc-harness-py` (tags v0.3.6–v0.10.2), and is installed from there.
+- The plugin is at 0.10.2 (portable ralph command; 0.10.1 ralph command from the installed plugin; 0.10.0 `/plan` checks the 12 production layers per feature; 0.9.1 install docs; 0.9.0 gate 2b named tests, `--test-names fix`; 0.8.0 `--summary`; 0.7.8 `--model`; 0.7.7 `--strict-mcp`, off by default; 0.7.6 scope check warning gate; 0.7.5 cost and tokens) and all its tests are green.
 - The budget only grows through a re-bet the developer records; ralph undoes any silent change.
 - The deck is edited by XML, never rebuilt, and `deck.js` is kept in step.
 - The tutorial is also the workshop guide's template: edit one, rebuild and check the other.
