@@ -548,6 +548,8 @@ Each layer kept `in` becomes a SPEC requirement tagged with its id (`RNF-02 (L08
 
 Fixed in 0.10.1: `/plan` ended by printing `./ralph.sh …` and `python scripts/ralph.py …`, and neither exists in a project: ralph lives in the installed plugin. It now prints the two real next steps — `/bc-harness-py:prepare --plan <PHASES.md>`, then the ralph command with the project's Python and the absolute path of `ralph.py` in the installed plugin (the newest cached version). `/prepare` now also takes `ralph.py` from the installed plugin first: a copy inside the project does not update with the plugin, so it is only a last resort, with a warning, and `/prepare` points it out so you can delete it.
 
+Fixed in 0.10.2: the ralph command `/plan` and `/prepare` print is now one portable line — forward slashes, the plugin path through `$HOME`, the project's Python as a relative path: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input <PHASES.md>`. It runs unchanged in Git Bash, bash, zsh and PowerShell (0.10.1 printed Windows backslash paths, which Git Bash cannot run).
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

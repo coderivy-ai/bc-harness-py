@@ -115,7 +115,7 @@ Never run the test suite itself here — gate 2 does that at phase 1, and a suit
    - `READY WITH WARNINGS` — any `warning` still open.
    - `READY`.
 3. **Manual actions** — every open `manual` fix, numbered, each with its exact command (e.g. the formatting-only commit, the worktree without `.env*`, the feature branch).
-4. **Next command** — the exact ralph invocation for this repo and OS, e.g. `"<venv py>" "<ralph.py>" --step --input <plan>` (`--no-git` when not a repo), or `/plan "<feature>"` when `plan = none`.
+4. **Next command** — the exact ralph invocation for this repo, e.g. `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input <plan>` (`--no-git` when not a repo), or `/plan "<feature>"` when `plan = none`. Write it in the **portable form**: forward slashes only, the plugin path through `$HOME` (`"$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py"`, the version read from the path found), and the project's Python as a relative path (`.venv/Scripts/python.exe` on Windows, `.venv/bin/python` elsewhere, else `python`). That one line runs unchanged in Git Bash, bash, zsh and PowerShell, which all expand `$HOME` and accept `/`; never print backslashes or `$env:` paths, and do not guess the developer's shell.
 5. Closing line: the developer reviews with `git diff` and commits manually.
 
 ## Rules

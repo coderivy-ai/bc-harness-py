@@ -519,6 +519,8 @@ Cada camada mantida `in` vira um requisito do SPEC marcado com o id (`RNF-02 (L0
 
 Corrigido na 0.10.1: o `/plan` terminava mostrando `./ralph.sh …` e `python scripts/ralph.py …`, e nenhum dos dois existe num projeto: o ralph fica no plugin instalado. Agora ele mostra os dois próximos passos reais — `/bc-harness-py:prepare --plan <PHASES.md>` e depois o comando do ralph com o Python do projeto e o caminho absoluto do `ralph.py` no plugin instalado (a versão mais nova em cache). O `/prepare` agora também pega o `ralph.py` do plugin instalado primeiro: uma cópia dentro do projeto não acompanha as atualizações do plugin, então é só o último recurso, com aviso, e o `/prepare` a aponta para que você possa apagá-la.
 
+Corrigido na 0.10.2: o comando do ralph que o `/plan` e o `/prepare` mostram agora é uma linha portável — barras normais, o caminho do plugin via `$HOME`, o Python do projeto como caminho relativo: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<versão>/scripts/ralph.py" --step --input <PHASES.md>`. Roda sem mudanças no Git Bash, bash, zsh e PowerShell (a 0.10.1 mostrava caminhos do Windows com barra invertida, que o Git Bash não roda).
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)
