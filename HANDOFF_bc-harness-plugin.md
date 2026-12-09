@@ -164,7 +164,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 | `scripts/test_ralph_py.py` | red/green suite with a fake claude (104 passed, 1 skipped); `NamedTests`, `NamedTestsParsing` are 0.9.0; `SessionSummaryCommand` is 0.8.0 (the fake engine takes `events`); `ImplementationModel` is 0.7.8; `StrictMcp`, `SessionMcpArgs` are 0.7.7; `ScopeCheck`, `ScopeAreas` are 0.7.6; `CostAndTokens`, `UsageFormat` are 0.7.5 |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | version 0.10.0 |
 | `README.md`, `README.pt-BR.md` | "Fixed in 0.7.4" paragraphs, plus the "Two windows" subsection after Workflow overview |
-| `docs/meta-harness-Tutorial.docx` | copy of the tutorial (37 pp; committed 342db3c) |
+| `docs/meta-harness-Tutorial.docx` | copy of the tutorial (38 pp) |
 | `docs/architecture.html` | existing architecture page (mermaid); the slide-6 source of truth |
 | `HANDOFF_bc-harness-plugin.md` | this file |
 
@@ -172,7 +172,7 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 
 | File | Purpose |
 |---|---|
-| `meta-harness-Tutorial.docx` | master tutorial, 37 pp since 2026-12-09 (ch. 3 install section; backup `.before-install.docx`); copied to `meta-harness-Tutorial v0.9.0.docx/.pdf` and the repo's `docs/`; Figure 3 is the architecture (rId60), Figures 4–8 renumbered. **Also the template that the workshop build unpacks** |
+| `meta-harness-Tutorial.docx` | master tutorial, 38 pp since 2026-12-09 (ch. 3 install section, backup `.before-install.docx`; ch. 1 "What it adds to working in an AI chat" with the six-point table and the invisible stack as Figure 4, rId70, so the old Figures 4-8 are now 5-9, backup `.before-advantages.docx`); copied to `meta-harness-Tutorial v0.9.0.docx/.pdf` and the repo's `docs/`; Figure 3 is the architecture (rId60), Figures 4–8 renumbered. **Also the template that the workshop build unpacks** |
 | `meta-harness-Tutorial.before-architecture.docx` | backup before the architecture figure |
 | `meta-harness-Tutorial v0.7.4.docx` / `.pdf` | snapshot equal to the master |
 | `meta-harness-Tutorial.before-desktop.docx` | backup before the two-window edit |
@@ -243,7 +243,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 ## 6. Gotchas & environment
 
 - **The installed plugin loads in place** from `GitHub/bc-harness-py`: edits take effect after `/reload-plugins` or a new session, without committing or reinstalling (`gitCommitSha` in installed_plugins.json is only bookkeeping). Participants who install from GitHub get changes only after a push to `main` and a `marketplace update`.
-- **The tutorial's cover page is full** (version notes 0.7.5–0.9.0). Its page count is 37 since the install section; check for a blank page 3 after any cover edit. The guide is 13 pages since the harness-vs-chat section; keep it there (a stray line can push it to 14), checking each rebuild's pages.
+- **The tutorial's cover page is full** (version notes 0.7.5–0.9.0). Its page count is 38 since the harness-vs-chat section; check for a blank page 3 after any cover edit. The guide is 13 pages since the harness-vs-chat section; keep it there (a stray line can push it to 14), checking each rebuild's pages.
 
 - **History repo quirks.** The plugin's own `.gitignore` listed `docs` until 0.6.3, so those commits needed
   `git add -f docs`. The 0.6.1 zip had no tutorial, so `docs/meta-harness-Tutorial.docx` is deleted in 0.6.1 and
