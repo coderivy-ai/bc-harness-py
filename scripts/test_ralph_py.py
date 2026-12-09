@@ -1332,6 +1332,132 @@ class NamedTests(RalphCase):
         self.assertIn("Name every test exactly as the phase lists it", self.prompt(1))
 
 
+# A pytest stand-in for the baseline tests: every id listed in fails.txt fails, with pytest's own
+# short-summary lines (`FAILED <id> - <reason>`) and summary line; 5 other tests pass.
+FAKE_PYTEST = r'''
+import sys
+from pathlib import Path
+f = Path("fails.txt")
+fails = [l.strip() for l in f.read_text().splitlines() if l.strip()] if f.exists() else []
+for t in fails:
+    print(f"FAILED {t} - AssertionError: boom")
+print((f"{len(fails)} failed, " if fails else "") + "5 passed in 0.12s")
+sys.exit(1 if fails else 0)
+'''
+
+
+class GateTwoBaseline(RalphCase):
+    """0.11.0: tests that already fail before a phase are a baseline; only new failures fail it."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n", "## Phase 2: More\n\n- [ ] Create `b.txt`\n")
+    OLD = "tests/test_age.py::test_pending_table"
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.proj / "fake_pytest.py").write_text(FAKE_PYTEST, encoding="utf-8")
+        self.write("PLAN.md", self.PLAN)
+
+    def fails(self, *ids: str) -> None:
+        (self.proj / "fails.txt").write_text("\n".join(ids), encoding="utf-8")
+
+    def run_step(self, calls: list[dict], *extra: str, git: bool = False) -> subprocess.CompletedProcess:
+        return self.run_ralph("PLAN.md", calls, "--step", "--no-verify", *extra, git=git,
+                              test_cmd=f'"{sys.executable}" fake_pytest.py',
+                              env_extra={"RALPH_BASELINE": "", "RALPH_TEST_NAMES": "off"})
+
+    def baseline_file(self) -> dict:
+        return json.loads((self.proj / ".phases" / "baseline.json").read_text(encoding="utf-8"))
+
+    def test_a_pre_existing_failure_warns_and_the_phase_passes(self) -> None:
+        self.fails(self.OLD)
+        proc = self.run_step([{"write": {"a.txt": "a"}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("Gate 2 baseline: 1 test(s) already fail before phase 1", proc.stdout, self.show(proc))
+        self.assertIn(self.OLD, proc.stdout)
+        self.assertIn("gate 2 PASSED — red only on 1 test(s) that already failed before this run", proc.stdout)
+        self.assertIn("COMPLETE", proc.stdout)
+        self.assertEqual(self.calls_made(), 1)   # no fix cycle for an old failure
+        self.assertIn("1 test(s) still fail that already failed before this run", proc.stdout)
+        self.assertEqual(self.baseline_file()["failures"], [self.OLD])
+
+    def test_a_new_failure_fails_the_phase_and_the_fix_cycle_is_told_which(self) -> None:
+        self.fails(self.OLD)
+        new = "tests/test_orders.py::test_total"
+        proc = self.run_step([
+            {"write": {"a.txt": "a", "fails.txt": f"{self.OLD}\n{new}"}},
+            {"write": {"fails.txt": self.OLD}},
+        ])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("gate 2 FAILED — the suite is red: 1 new failure(s)", proc.stdout, self.show(proc))
+        self.assertEqual(self.calls_made(), 2)
+        retry = self.prompt(2)
+        self.assertIn(f"These tests fail now and did not fail before this phase — fix them:\n- {new}", retry)
+        self.assertIn("leave them as they are, and do not edit them to make the suite pass", retry)
+        self.assertIn(f"- {self.OLD}", retry.split("leave them as they are")[1])
+
+    def test_a_fixed_test_drops_out_of_the_baseline(self) -> None:
+        self.fails(self.OLD)
+        proc = self.run_step([{"write": {"a.txt": "a", "fails.txt": ""}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("gate 2: 1 test(s) that failed before this run now pass", proc.stdout, self.show(proc))
+        self.assertEqual(self.baseline_file()["failures"], [])
+        self.assertNotIn("still fail that already failed", proc.stdout)
+
+    def test_off_keeps_the_old_behaviour(self) -> None:
+        self.fails(self.OLD)
+        proc = self.run_step([{"write": {"a.txt": "a"}}], "--baseline", "off")
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertNotIn("Gate 2 baseline", proc.stdout, self.show(proc))
+        self.assertIn("gate 2 FAILED — the suite is red", proc.stdout)
+        self.assertEqual(self.calls_made(), 3)
+
+    def test_an_unknown_runner_gets_no_baseline(self) -> None:
+        # check.py prints "FAILED: missing ..." — not pytest's summary lines, so nothing can be named
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], "--step", "--no-verify",
+                              env_extra={"RALPH_BASELINE": "", "RALPH_TEST_NAMES": "off"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("ralph cannot tell which tests fail", proc.stdout, self.show(proc))
+
+    def test_a_step_run_reuses_the_baseline_while_git_is_unchanged(self) -> None:
+        if shutil.which("git") is None:
+            self.skipTest("git not installed")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t")
+        self.fails(self.OLD)
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+            subprocess.run(["git", *args], cwd=self.proj, env=env, check=True, capture_output=True)
+        first = self.run_step([{"write": {"a.txt": "a"}}], git=True)
+        self.assertEqual(first.returncode, 0, self.show(first))
+        self.assertIn("Gate 2 baseline: running", first.stdout, self.show(first))
+        (self.state / "count").unlink()
+        second = self.run_step([{"write": {"b.txt": "b"}}], git=True)
+        self.assertEqual(second.returncode, 0, self.show(second))
+        self.assertIn("Gate 2 baseline: reused from", second.stdout, self.show(second))
+        self.assertIn("red only on 1 test(s) that already failed", second.stdout)
+
+
+class FailingTestsParsing(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ralph = load_ralph()
+
+    def test_pytest_summary_lines(self) -> None:
+        out = ("FAILED tests/a.py::test_x - AssertionError: no\n"
+               "FAILED tests/a.py::test_p[case one] - ValueError\n"
+               "ERROR tests/b.py - ImportError: nope\n"
+               "== 2 failed, 9 passed, 1 error in 3.10s ==\n")
+        self.assertEqual(self.ralph.failing_tests(out),
+                         {"tests/a.py::test_x", "tests/a.py::test_p[case one]", "tests/b.py"})
+
+    def test_counts_that_do_not_add_up_give_none(self) -> None:
+        out = "FAILED tests/a.py::test_x - boom\n3 failed, 1 passed in 0.5s\n"
+        self.assertIsNone(self.ralph.failing_tests(out))
+
+    def test_other_runners_give_none(self) -> None:
+        self.assertIsNone(self.ralph.failing_tests("FAILED: missing a.txt\n"))
+        self.assertIsNone(self.ralph.failing_tests("Tests: 2 failed, 5 passed\n"))
+
+
 class NamedTestsParsing(unittest.TestCase):
     def setUp(self) -> None:
         self.ralph = load_ralph()

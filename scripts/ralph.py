@@ -46,6 +46,14 @@ Fixed in 0.7.3. A test run's progress line (and the gate 2 result the verifier i
 shows the runner's real summary — the line with a duration, `1247 passed, 3 skipped in
 186.6s` — instead of the last count mentioned anywhere in the output; "0 failed" is green.
 
+New in 0.11.0. Gate 2 baseline: before the first phase of a run, ralph runs the suite once and
+records which tests already fail (pytest's FAILED / ERROR lines; kept in .phases/baseline.json and
+reused while git HEAD and status are unchanged). It warns about them up front, and gate 2 then fails
+a phase only on new failures, telling the fix cycle which ones are new and to leave the old ones
+alone. Tests a phase fixes drop out of the baseline; the final report lists those still failing.
+When ralph cannot name the failing tests, any red suite fails a phase, as before. --baseline off
+(RALPH_BASELINE=off) turns it off.
+
 New in 0.9.0. Gate 2b, named tests: after the suite passes, ralph checks that every test
 the phase names for a pending task exists — each `test_x` on a Feature tests / Tests /
 Testes line or under it (`def test_x` in Python, the name as a word in other languages),
@@ -123,6 +131,7 @@ Gates implemented here:
     2. the project's test suite, run BY THIS SCRIPT rather than inside the
        agent's session — the gate that catches an agent reporting green after
        running a different command than the project actually uses
+       (since 0.11.0 only new failures count: tests that already failed before the run are a baseline)
    2b. (since 0.9.0) every test the phase names exists, by name (--test-names)
     3. (since 0.7.0) an independent verifier session that reads the code and
        rules on every `- [ ]`/`- [x]` task: TASK <n>: DONE|INCOMPLETE. Any
@@ -196,7 +205,8 @@ DISCOVERED_FILE = PHASES_DIR / "discovered.md"   # work reported outside its pha
 # Phases that failed in an earlier run, as `<plan>|<phase file>` lines: gate 3 in auto mode
 # verifies them on their next run even when the first attempt looks clean (0.7.2).
 FAILED_FILE = PHASES_DIR / ".failed"
-PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE)
+BASELINE_FILE = PHASES_DIR / "baseline.json"   # tests that already failed before a phase (0.11.0)
+PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE, BASELINE_FILE)
 BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
 ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
@@ -214,6 +224,11 @@ MODEL = os.environ.get("RALPH_MODEL", "").strip()
 VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | off (--scope-check)
+BASELINE_MODE = os.environ.get("RALPH_BASELINE", "auto").strip() or "auto"   # auto | off (--baseline)
+# The tests that failed before this run, or None when unknown (no baseline): then any red suite
+# fails a phase, as before 0.11.0. An empty set means the suite was green.
+BASELINE: set[str] | None = None
+LAST_TEST_OUTPUT = ""   # the full output of the latest suite run (run_tests keeps only a tail)
 # MCP surface of the implementation and [c]hoose sessions (0.7.7). Off by default: they load
 # every MCP server you have configured, as before. --strict-mcp (RALPH_STRICT_MCP=1) passes
 # --strict-mcp-config, so they load none, or only those of each --mcp-config file. The
@@ -530,8 +545,100 @@ def run_tests(test_cmd: list[str]) -> tuple[bool, str]:
         return False, f"could not run {' '.join(test_cmd)}: {exc}"
 
     output = (proc.stdout or "") + (proc.stderr or "")
+    global LAST_TEST_OUTPUT
+    LAST_TEST_OUTPUT = output
     tail = "\n".join(output.splitlines()[-40:])
     return proc.returncode == 0, tail
+
+
+# ---------------------------------------------------------------------------
+# Gate 2 baseline (0.11.0). A test that already failed before a phase is not the
+# phase's fault, yet a red suite used to fail it and start fix cycles that rewrote
+# unrelated tests inside the feature's commit. Before the first phase ralph runs
+# the suite once and records which tests fail (pytest's FAILED / ERROR summary
+# lines); gate 2 then fails a phase only on failures that are new, and says which
+# ones. The baseline is kept in .phases/baseline.json with a fingerprint of the
+# git tree (HEAD + `git status`), so a later --step run reuses it while nothing
+# changed outside ralph; it is refreshed after every accepted phase. When ralph
+# cannot tell which tests fail (another runner, a crash, counts that do not add
+# up), there is no baseline and any red suite fails the phase, as before.
+# --baseline off (RALPH_BASELINE=off) turns it off.
+# ---------------------------------------------------------------------------
+
+_FAIL_LINE = re.compile(r"^(?:FAILED|ERROR) (\S.*?)(?: - .*)?\s*$", re.MULTILINE)
+_FAIL_COUNT = re.compile(r"\b(\d+) (failed|errors?)\b", re.IGNORECASE)
+
+
+def failing_tests(output: str) -> set[str] | None:
+    """The ids of the failing tests in a pytest run, or None when they cannot all be named."""
+    ids = {m.group(1).strip() for m in _FAIL_LINE.finditer(output)}
+    summary, _ = summarize_tests(output)
+    expected = sum(int(n) for n, _kind in _FAIL_COUNT.findall(summary))
+    if not ids or expected != len(ids):
+        return None
+    return ids
+
+
+def tree_fingerprint(use_git: bool) -> str | None:
+    """HEAD plus the working-tree status: equal fingerprints mean nothing changed outside ralph."""
+    if not use_git:
+        return None
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+    status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=False,
+                            encoding="utf-8", errors="replace")
+    if head.returncode or status.returncode:
+        return None
+    return hashlib.sha1((head.stdout + status.stdout).encode("utf-8")).hexdigest()
+
+
+def _show_tests(ids, limit: int = 10) -> None:
+    for t in sorted(ids)[:limit]:
+        print(f"    {C.YELLOW}- {t}{C.OFF}")
+    if len(ids) > limit:
+        print(f"    {C.YELLOW}... and {len(ids) - limit} more{C.OFF}")
+
+
+def save_baseline(test_cmd: list[str] | None, use_git: bool) -> None:
+    if BASELINE_MODE == "off" or test_cmd is None:
+        return
+    data = {"cmd": " ".join(test_cmd), "fingerprint": tree_fingerprint(use_git),
+            "failures": sorted(BASELINE) if BASELINE is not None else None,
+            "taken": datetime.now().isoformat(timespec="seconds")}
+    BASELINE_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def take_baseline(test_cmd: list[str] | None, use_git: bool) -> None:
+    """Record the tests that fail before the first phase of this run (reusing a saved baseline when valid)."""
+    global BASELINE
+    if BASELINE_MODE == "off":
+        BASELINE = None
+        return
+    if test_cmd is None:
+        BASELINE = set()   # no tests yet: nothing can already fail
+        return
+    fingerprint = tree_fingerprint(use_git)
+    try:
+        saved = json.loads(BASELINE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = None
+    if (saved and fingerprint and saved.get("fingerprint") == fingerprint
+            and saved.get("cmd") == " ".join(test_cmd)):
+        BASELINE = set(saved["failures"]) if saved.get("failures") is not None else None
+        log(f"Gate 2 baseline: reused from {saved.get('taken', 'an earlier run')} (nothing changed since)")
+    else:
+        log(f"Gate 2 baseline: running {' '.join(test_cmd)} once, to record the tests that already fail")
+        passed, _ = run_tests(test_cmd)
+        BASELINE = set() if passed else failing_tests(LAST_TEST_OUTPUT)
+        save_baseline(test_cmd, use_git)
+    if BASELINE is None:
+        warn("Gate 2 baseline: the suite is red and ralph cannot tell which tests fail — any red suite")
+        warn("fails a phase, as before. Fix the suite first, or run with --baseline off to silence this.")
+    elif BASELINE:
+        warn(f"Gate 2 baseline: {len(BASELINE)} test(s) already fail before phase 1. A phase fails only")
+        warn("on new failures; these are reported, not fixed (fix them in a change of their own):")
+        _show_tests(BASELINE)
+    else:
+        success("Gate 2 baseline: the suite is green")
 
 
 def changed_paths(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> set[str]:
@@ -2871,6 +2978,7 @@ def run_phase(
     ok = False
     gave_up_on_limit = False
     suite_paths: set[str] = set()     # files the test runs wrote, not the agent
+    suite_failures: set[str] | None = None   # failing tests of the last accepted gate 2 (baseline)
     agent_changed: set[str] = set()   # files the agent's sessions changed
     failed_earlier = failed_before(input_file, phase)
 
@@ -2943,8 +3051,16 @@ def run_phase(
             # Whatever the suite itself wrote (.coverage, a sqlite file, caches) is
             # not work the agent did: remember it so the no-op guard ignores it.
             suite_paths |= changed_paths(engine_state, snapshot())
+            failing = set() if passed else failing_tests(LAST_TEST_OUTPUT)
+            pre_existing: set[str] = set()
+            if not passed and BASELINE and failing is not None and failing <= BASELINE:
+                # Red only on tests that already failed before this run: not this phase's doing.
+                passed, pre_existing = True, failing
             if not passed:
-                fail("  gate 2 FAILED — the suite is red")
+                new = (failing - (BASELINE or set())) if failing is not None else None
+                fail("  gate 2 FAILED — the suite is red" + (f": {len(new)} new failure(s)" if new else ""))
+                if new and BASELINE:
+                    _show_tests(new)
                 if attempt <= MAX_RETRIES:
                     cause = (
                         "The project's test suite fails after your changes.\n\n"
@@ -2952,6 +3068,14 @@ def run_phase(
                         f"    {' '.join(test_cmd)}\n\n"
                         "Output:\n```\n" + tail + "\n```"
                     )
+                    if new and BASELINE:
+                        cause += (
+                            "\n\nThese tests fail now and did not fail before this phase — fix them:\n"
+                            + "\n".join(f"- {t}" for t in sorted(new))
+                            + "\n\nThese already failed before this phase started. They are not part of it: "
+                            "leave them as they are, and do not edit them to make the suite pass:\n"
+                            + "\n".join(f"- {t}" for t in sorted(BASELINE))
+                        )
                     if not wrote_code:
                         cause += (
                             "\n\nNote: your session wrote no files at all. If you believed this "
@@ -2959,9 +3083,19 @@ def run_phase(
                         )
                     prompt_path = build_retry_prompt(phase, input_file, cause)
                 continue
-            success("  gate 2 PASSED — suite is green")
             summary, _ = summarize_tests(tail)
-            gate2 = f"green — `{' '.join(test_cmd)}` passed" + (f" ({summary})" if summary != "finished" else "")
+            fixed = (BASELINE - pre_existing) if BASELINE else set()
+            suite_failures = pre_existing
+            if pre_existing:
+                warn(f"  gate 2 PASSED — red only on {len(pre_existing)} test(s) that already failed before "
+                     "this run (baseline); no new failures")
+                gate2 = (f"passed — `{' '.join(test_cmd)}` fails only on {len(pre_existing)} test(s) that already "
+                         f"failed before this phase ({summary}); they are not part of it")
+            else:
+                success("  gate 2 PASSED — suite is green")
+                gate2 = f"green — `{' '.join(test_cmd)}` passed" + (f" ({summary})" if summary != "finished" else "")
+            if fixed:
+                success(f"  gate 2: {len(fixed)} test(s) that failed before this run now pass")
 
         # Gate 2b — every test the plan names exists (0.9.0). A green suite cannot show
         # that a named test was never written.
@@ -3019,6 +3153,11 @@ def run_phase(
             git_commit(phase.title)
         mark_done(phase)
         forget_failure(input_file, phase)
+        if suite_failures is not None and BASELINE is not None:
+            # The accepted state is the next phase's baseline: tests it fixed drop out of it.
+            BASELINE.clear()
+            BASELINE.update(suite_failures)
+            save_baseline(test_cmd, use_git)
         return True
 
     if gave_up_on_limit:
@@ -3105,6 +3244,11 @@ def main() -> int:
         "file (e.g. the project's .mcp.json). Repeatable",
     )
     parser.add_argument(
+        "--baseline", choices=["auto", "off"],
+        help="gate 2 baseline: before phase 1, record the tests that already fail; a phase then fails only on "
+        "new failures (auto, default) — or off (any red suite fails a phase). Env: RALPH_BASELINE",
+    )
+    parser.add_argument(
         "--test-names", choices=["fix", "warn", "off"],
         help="gate 2b, after the suite: every test the phase names must exist. fix (default: a "
         "missing test starts a fix cycle that lists it), warn (report it, go on) or off. "
@@ -3121,8 +3265,12 @@ def main() -> int:
 
     global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS, SCOPE_CHECK
     SCOPE_CHECK = args.scope_check or SCOPE_CHECK
-    global TEST_NAMES
+    global TEST_NAMES, BASELINE_MODE
     TEST_NAMES = args.test_names or TEST_NAMES
+    BASELINE_MODE = args.baseline or BASELINE_MODE
+    if BASELINE_MODE not in ("auto", "off"):
+        fail(f"Invalid RALPH_BASELINE: '{BASELINE_MODE}' — use auto or off.")
+        return 1
     if TEST_NAMES not in ("fix", "warn", "off"):
         fail(f"Invalid RALPH_TEST_NAMES: '{TEST_NAMES}' — use fix, warn or off.")
         return 1
@@ -3232,6 +3380,8 @@ def main() -> int:
 
     start = time.time()
     log(f"Start: {datetime.now():%d/%m/%Y %H:%M:%S}")
+    if not args.dry_run and any(not is_done(p) and not phase_is_cut(p) for p in phases):
+        take_baseline(test_cmd, use_git)
 
     completed: list[str] = []
     skipped: list[str] = []
@@ -3324,6 +3474,11 @@ def main() -> int:
             print(f"    {C.RED}{t}{C.OFF}")
         print()
         fail(f"Check the logs in {LOG_DIR}/")
+    if BASELINE:
+        print()
+        warn(f"{len(BASELINE)} test(s) still fail that already failed before this run — fix them in a change of "
+             "their own:")
+        _show_tests(BASELINE)
     if TEST_NAME_WARNINGS:
         print()
         warn(f"Named tests missing ({len(TEST_NAME_WARNINGS)} phase(s)) — --test-names warn let them pass:")

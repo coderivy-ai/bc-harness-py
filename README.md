@@ -550,6 +550,22 @@ Fixed in 0.10.1: `/plan` ended by printing `./ralph.sh …` and `python scripts/
 
 Fixed in 0.10.2: the ralph command `/plan` and `/prepare` print is now one portable line — forward slashes, the plugin path through `$HOME`, the project's Python as a relative path: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input <PHASES.md>`. It runs unchanged in Git Bash, bash, zsh and PowerShell (0.10.1 printed Windows backslash paths, which Git Bash cannot run).
 
+New in 0.11.0 — gate 2 baseline. A test that already fails before a phase is not that phase's fault, but gate 2 used to fail the phase anyway and start fix cycles that rewrote unrelated tests inside the feature's commit. Now, before the first phase of a run, `ralph.py` runs the suite once and records which tests already fail:
+
+```
+[20:06:53] Gate 2 baseline: 2 test(s) already fail before phase 1. A phase fails only
+[20:06:53] on new failures; these are reported, not fixed (fix them in a change of their own):
+    - tests/examples/test_age_manual_steps.py::test_pending_table_matches_section_15
+    ...
+[20:17:51]   gate 2 PASSED — red only on 2 test(s) that already failed before this run (baseline); no new failures
+```
+
+- **Only new failures fail a phase.** The fix cycle's prompt lists the new ones to fix, and the old ones as not part of the phase: leave them as they are, never edit them to make the suite pass.
+- **Fixed tests drop out.** A phase that fixes an old failure is reported (`N test(s) that failed before this run now pass`), and the baseline shrinks; the final report lists the tests still failing.
+- **Reused across `--step` runs.** The baseline is kept in `.phases/baseline.json` with a fingerprint of git HEAD and `git status`; a later run reuses it while nothing changed outside ralph (without git, it is taken again each run).
+- **Only what can be named.** It reads pytest's `FAILED` / `ERROR` summary lines and checks they add up to the summary's counts. When ralph cannot name every failing test (another runner, a crash), there is no baseline and any red suite fails a phase, as before, with a warning.
+- `--baseline off` (or `RALPH_BASELINE=off`) turns it off.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)
