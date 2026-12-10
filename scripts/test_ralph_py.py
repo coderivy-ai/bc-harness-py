@@ -974,7 +974,7 @@ class CostAndTokens(RalphCase):
         proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}])
         self.assertEqual(proc.returncode, 0, self.show(proc))
         self.assertNotIn("Cost:", proc.stdout, self.show(proc))
-        self.assertNotIn("$", proc.stdout, self.show(proc))
+        self.assertNotRegex(proc.stdout, r"\$\d", self.show(proc))   # "$HOME/..." in a command is fine
 
 
 class ScopeCheck(RalphCase):
@@ -1163,7 +1163,7 @@ class SessionSummaryCommand(RalphCase):
 
     def test_every_session_of_the_phase_is_summarized(self) -> None:
         run = self.run_fixed_phase()
-        self.assertIn("python ralph.py --summary", run.stdout, self.show(run))
+        self.assertRegex(run.stdout, r'What each session did: .*ralph\.py"? --summary', self.show(run))
         jsonl = (self.proj / ".phases" / "logs" / "phase-01-setup.jsonl").read_text(encoding="utf-8")
         self.assertEqual(jsonl.count('"ralph_session"'), 3)   # fix cycles appended, not overwrote
 
@@ -1435,6 +1435,78 @@ class GateTwoBaseline(RalphCase):
         self.assertEqual(second.returncode, 0, self.show(second))
         self.assertIn("Gate 2 baseline: reused from", second.stdout, self.show(second))
         self.assertIn("red only on 1 test(s) that already failed", second.stdout)
+
+    # --- 0.11.1 ---------------------------------------------------------------
+    def git_init(self) -> dict:
+        if shutil.which("git") is None:
+            self.skipTest("git not installed")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t")
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "init"]):
+            subprocess.run(["git", *args], cwd=self.proj, env=env, check=True, capture_output=True)
+        return env
+
+    def git(self, *args: str, env: dict | None = None) -> str:
+        return subprocess.run(["git", *args], cwd=self.proj, env=env, check=True, capture_output=True,
+                              text=True, encoding="utf-8").stdout
+
+    def test_a_saved_log_keeps_the_baseline(self) -> None:
+        self.fails(self.OLD)
+        self.git_init()
+        first = self.run_step([{"write": {"a.txt": "a"}}], git=True)
+        self.assertEqual(first.returncode, 0, self.show(first))
+        self.write(".spec/logs/phase01-log.txt", "the pasted terminal log\n")
+        (self.state / "count").unlink()
+        second = self.run_step([{"write": {"b.txt": "b"}}], git=True)
+        self.assertEqual(second.returncode, 0, self.show(second))
+        self.assertIn("Gate 2 baseline: reused from", second.stdout, self.show(second))
+
+    def test_committing_a_log_keeps_the_baseline(self) -> None:
+        self.fails(self.OLD)
+        env = self.git_init()
+        first = self.run_step([{"write": {"a.txt": "a"}}], git=True)
+        self.assertEqual(first.returncode, 0, self.show(first))
+        self.write(".spec/logs/phase01-log.txt", "the pasted terminal log\n")
+        self.git("add", ".spec", env=env)
+        self.git("commit", "-q", "-m", "log", env=env)
+        (self.state / "count").unlink()
+        second = self.run_step([{"write": {"b.txt": "b"}}], git=True)
+        self.assertIn("Gate 2 baseline: reused from", second.stdout, self.show(second))
+
+    def test_a_code_change_outside_ralph_retakes_the_baseline(self) -> None:
+        self.fails(self.OLD)
+        self.git_init()
+        first = self.run_step([{"write": {"a.txt": "a"}}], git=True)
+        self.assertEqual(first.returncode, 0, self.show(first))
+        self.write("src/app.py", "x = 1\n")
+        (self.state / "count").unlink()
+        second = self.run_step([{"write": {"b.txt": "b"}}], git=True)
+        self.assertIn("Gate 2 baseline: running", second.stdout, self.show(second))
+
+    def test_files_changed_before_the_phase_stay_out_of_its_commit(self) -> None:
+        self.fails()
+        env = self.git_init()
+        self.write(".spec/logs/phase01-log.txt", "the pasted terminal log\n")
+        self.write("PLAN.md", self.PLAN + "\n<!-- edited by hand -->\n")
+        proc = self.run_step([{"write": {"a.txt": "a", "src/new.py": "y = 2\n"}}], git=True)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("Left out of the commit — changed before this phase started (2):", proc.stdout,
+                      self.show(proc))
+        committed = self.git("show", "--name-only", "--format=", "HEAD", env=env).split()
+        self.assertEqual(sorted(committed), ["a.txt", "src/new.py"])
+        still = self.git("status", "--porcelain", "--untracked-files=all", env=env)
+        self.assertIn("PLAN.md", still)
+        self.assertIn(".spec/logs/phase01-log.txt", still)
+
+    def test_the_next_command_runs_this_ralph_with_forward_slashes(self) -> None:
+        self.fails()
+        proc = self.run_step([{"write": {"a.txt": "a"}}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertNotIn("python ralph.py", proc.stdout, self.show(proc))
+        line = next(l for l in proc.stdout.splitlines() if "--step --input PLAN.md" in l)
+        self.assertRegex(line, r'ralph\.py"? --step --input PLAN\.md --no-git$')
+        self.assertNotIn("\\", line)
+        self.assertIn("--summary", proc.stdout)
 
 
 class FailingTestsParsing(unittest.TestCase):

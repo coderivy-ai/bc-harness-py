@@ -566,6 +566,11 @@ New in 0.11.0 — gate 2 baseline. A test that already fails before a phase is n
 - **Only what can be named.** It reads pytest's `FAILED` / `ERROR` summary lines and checks they add up to the summary's counts. When ralph cannot name every failing test (another runner, a crash), there is no baseline and any red suite fails a phase, as before, with a warning.
 - `--baseline off` (or `RALPH_BASELINE=off`) turns it off.
 
+Fixed in 0.11.1, from the first real `--step` run with the baseline:
+- **The next command exists.** The final report printed `python ralph.py --step` and `python ralph.py --summary`, but no project has a `ralph.py`. It now prints the command that runs the same `ralph.py`, in the portable form `/plan` prints: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input <PHASES.md>`.
+- **A saved log keeps the baseline.** The fingerprint is now the tracked contents plus `git status`, leaving out `.spec/` and `.phases/`. Saving a phase log under `.spec/logs/`, or committing it, no longer makes the next `--step` run the whole suite again; a change to code still does.
+- **A phase commit holds only that phase's files.** Files that were already changed or untracked before the phase started — a saved log, your own edits — stay out of its commit and are listed (`Left out of the commit — changed before this phase started`). A file you had edited that the phase edits too goes in whole.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

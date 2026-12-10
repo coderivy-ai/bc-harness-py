@@ -537,6 +537,11 @@ Novo na 0.11.0 — baseline do gate 2. Um teste que já falha antes de uma fase 
 - **Só o que dá para nomear.** Lê as linhas de resumo `FAILED` / `ERROR` do pytest e confere que somam as contagens do resumo. Quando o ralph não consegue nomear todos os testes que falham (outro runner, um crash), não há baseline e qualquer suíte vermelha reprova a fase, como antes, com um aviso.
 - `--baseline off` (ou `RALPH_BASELINE=off`) desliga.
 
+Corrigido na 0.11.1, a partir da primeira execução `--step` real com o baseline:
+- **O próximo comando existe.** O relatório final mostrava `python ralph.py --step` e `python ralph.py --summary`, mas nenhum projeto tem um `ralph.py`. Agora mostra o comando que roda o mesmo `ralph.py`, na forma portável que o `/plan` mostra: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<versão>/scripts/ralph.py" --step --input <PHASES.md>`.
+- **Um log salvo mantém o baseline.** A impressão digital agora é o conteúdo rastreado mais o `git status`, deixando de fora `.spec/` e `.phases/`. Salvar o log de uma fase em `.spec/logs/`, ou commitá-lo, não faz mais o próximo `--step` rodar a suíte inteira de novo; uma mudança no código ainda faz.
+- **O commit de uma fase contém só os arquivos dela.** Arquivos que já estavam alterados ou fora do git antes da fase começar — um log salvo, edições suas — ficam fora do commit e são listados (`Left out of the commit — changed before this phase started`). Um arquivo que você editou e a fase também edita entra inteiro.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

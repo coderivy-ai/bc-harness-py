@@ -54,6 +54,13 @@ alone. Tests a phase fixes drop out of the baseline; the final report lists thos
 When ralph cannot name the failing tests, any red suite fails a phase, as before. --baseline off
 (RALPH_BASELINE=off) turns it off.
 
+Fixed in 0.11.1. The final report's next command (and the --summary hint) runs this very ralph.py,
+in the portable form /plan prints, instead of `python ralph.py`, which no project has. The baseline
+fingerprint is the tracked contents plus git status, leaving out .spec/ and .phases/: saving or
+committing a log or a plan no longer re-runs the suite. A phase commit holds only the files the
+phase changed; files already changed or untracked before it (a saved log, your own edits) are left
+out and listed.
+
 New in 0.9.0. Gate 2b, named tests: after the suite passes, ralph checks that every test
 the phase names for a pending task exists — each `test_x` on a Feature tests / Tests /
 Testes line or under it (`def test_x` in Python, the name as a word in other languages),
@@ -580,15 +587,22 @@ def failing_tests(output: str) -> set[str] | None:
 
 
 def tree_fingerprint(use_git: bool) -> str | None:
-    """HEAD plus the working-tree status: equal fingerprints mean nothing changed outside ralph."""
+    """The tracked contents plus the working-tree status: equal fingerprints mean the code is the same.
+
+    .spec/ and .phases/ are left out: plans, notes and saved logs cannot change
+    what the tests do, so saving or committing one keeps the baseline valid.
+    Committing code does not change it either — the index holds the same blobs.
+    """
     if not use_git:
         return None
-    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
-    status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=False,
-                            encoding="utf-8", errors="replace")
-    if head.returncode or status.returncode:
+    spec = ["--", ".", ":(exclude).spec", ":(exclude).phases"]
+    index = subprocess.run(["git", "ls-files", "-s", *spec], capture_output=True, text=True,
+                           check=False, encoding="utf-8", errors="replace")
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", *spec],
+                            capture_output=True, text=True, check=False, encoding="utf-8", errors="replace")
+    if index.returncode or status.returncode:
         return None
-    return hashlib.sha1((head.stdout + status.stdout).encode("utf-8")).hexdigest()
+    return hashlib.sha1((index.stdout + status.stdout).encode("utf-8")).hexdigest()
 
 
 def _show_tests(ids, limit: int = 10) -> None:
@@ -2068,11 +2082,80 @@ def run_engine_through_limits(
         wait_for_reset(reset, waits)
 
 
-def git_commit(title: str) -> None:
+def _shell_arg(text: str) -> str:
+    return f'"{text}"' if re.search(r"[\s$'\"]", text) else text
+
+
+def ralph_command(extra: list[str]) -> str:
+    """The command that runs this very ralph.py again, with forward slashes.
+
+    It works as typed in Git Bash and in PowerShell: the interpreter is the one
+    running now (relative when it lives in the project), and the script path
+    starts at $HOME when it can, quoted so both shells expand it.
+    """
+    def posix(path: Path) -> str:
+        try:
+            return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+        except ValueError:
+            return path.resolve().as_posix()
+
+    python = posix(Path(sys.executable))
+    script = Path(__file__).resolve()
+    try:
+        shown = '"$HOME/' + script.relative_to(Path.home().resolve()).as_posix() + '"'
+    except ValueError:
+        shown = _shell_arg(posix(script))
+    return " ".join([_shell_arg(python), shown, *(_shell_arg(a) for a in extra)])
+
+
+def _git_changes() -> list[str] | None:
+    """Paths git sees as changed or untracked, relative to the current directory."""
+    prefix = subprocess.run(["git", "rev-parse", "--show-prefix"], capture_output=True, text=True,
+                            check=False)
+    status = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=all", "--", "."],
+                            capture_output=True, check=False)
+    if prefix.returncode or status.returncode:
+        return None
+    root_prefix = prefix.stdout.strip()
+    entries = status.stdout.decode("utf-8", errors="replace").split("\0")
+    paths, i = [], 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        paths.append(entry[3:])
+        if entry[0] in "RC":        # a rename or copy: the next entry is the old path
+            paths.append(entries[i])
+            i += 1
+    return [p[len(root_prefix):] if p.startswith(root_prefix) else p for p in paths]
+
+
+def git_commit(title: str, phase_paths: set[str] | None = None) -> None:
+    """Commit what the phase changed.
+
+    With `phase_paths` (the snapshot diff), files that were already changed or
+    untracked before the phase started — your notes, a saved log — stay out of
+    the commit and are listed instead. A file you had edited and the phase
+    edited too goes in whole.
+    """
     # A phase that was already implemented changes nothing: it is marked done,
     # but gets no commit — an empty `feat:` commit would claim work nobody did
     # (ralph.sh behaves the same way).
-    subprocess.run(["git", "add", "-A"], check=False)
+    changes = _git_changes() if phase_paths is not None else None
+    if phase_paths is None or changes is None:
+        subprocess.run(["git", "add", "-A"], check=False)
+    else:
+        ours = sorted(p for p in set(changes) if p in phase_paths)
+        left = sorted(p for p in set(changes) if p not in phase_paths)
+        for start in range(0, len(ours), 100):
+            subprocess.run(["git", "add", "-A", "--", *ours[start:start + 100]], check=False)
+        if left:
+            log(f"Left out of the commit — changed before this phase started ({len(left)}):")
+            for p in left[:10]:
+                print(f"    - {p}")
+            if len(left) > 10:
+                print(f"    ... and {len(left) - 10} more")
     if subprocess.run(["git", "diff", "--cached", "--quiet"], check=False).returncode == 0:
         log("Nothing changed — no commit (the phase was already implemented)")
         return
@@ -3150,7 +3233,7 @@ def run_phase(
         report_changes(before, after)
         scope_check(phase, input_file, changed_paths(before, after) - suite_paths, log_path)
         if use_git:
-            git_commit(phase.title)
+            git_commit(phase.title, changed_paths(before, after))
         mark_done(phase)
         forget_failure(input_file, phase)
         if suite_failures is not None and BASELINE is not None:
@@ -3493,7 +3576,7 @@ def main() -> int:
     print()
     log(f"Total duration: {format_duration(total_duration)}")
     if not args.dry_run and (completed or failed):
-        log("What each session did: python ralph.py --summary  (also writes .phases/summary.md)")
+        log(f"What each session did: {ralph_command(['--summary'])}  (also writes .phases/summary.md)")
     if ENGINE_USAGE.reported:
         plan_cost = sum(e.get("cost_usd", 0.0)
                         for e in _load_ledger()["plans"].get(input_file.as_posix(), {}).values())
@@ -3518,8 +3601,8 @@ def main() -> int:
         print()
         log(f"{len(remaining)} phase(s) still pending — next: {remaining[0].title}")
         if not failed and not budget_stopped:
-            cont = "python ralph.py --step" if args.step else "python ralph.py"
-            print(f"    {cont}{' --no-git' if args.no_git else ''}")
+            extra = (["--step"] if args.step else []) + ["--input", input_file.as_posix()]
+            print(f"    {ralph_command(extra + (['--no-git'] if args.no_git else []))}")
     elif not failed:
         print()
         success("All phases complete.")
