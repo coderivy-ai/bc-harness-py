@@ -571,6 +571,8 @@ Fixed in 0.11.1, from the first real `--step` run with the baseline:
 - **A saved log keeps the baseline.** The fingerprint is now the tracked contents plus `git status`, leaving out `.spec/` and `.phases/`. Saving a phase log under `.spec/logs/`, or committing it, no longer makes the next `--step` run the whole suite again; a change to code still does.
 - **A phase commit holds only that phase's files.** Files that were already changed or untracked before the phase started — a saved log, your own edits — stay out of its commit and are listed (`Left out of the commit — changed before this phase started`). A file you had edited that the phase edits too goes in whole.
 
+Fixed in 0.11.2: when the agent runs the test suite as a background task, Claude Code resumes the session once it ends, and the session reports a second `result`. Its cost is the running total, but its tokens cover only the resumed part, so the report showed a fraction of the real count (170k tokens in for a $2.87 phase that used 4.7M). ralph now adds the tokens up and keeps the larger cost; `--summary` also adds the time and turns. The resume prints `session resumed — a background task the agent started has finished` instead of a second `session started`.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

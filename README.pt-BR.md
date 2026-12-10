@@ -542,6 +542,8 @@ Corrigido na 0.11.1, a partir da primeira execução `--step` real com o baselin
 - **Um log salvo mantém o baseline.** A impressão digital agora é o conteúdo rastreado mais o `git status`, deixando de fora `.spec/` e `.phases/`. Salvar o log de uma fase em `.spec/logs/`, ou commitá-lo, não faz mais o próximo `--step` rodar a suíte inteira de novo; uma mudança no código ainda faz.
 - **O commit de uma fase contém só os arquivos dela.** Arquivos que já estavam alterados ou fora do git antes da fase começar — um log salvo, edições suas — ficam fora do commit e são listados (`Left out of the commit — changed before this phase started`). Um arquivo que você editou e a fase também edita entra inteiro.
 
+Corrigido na 0.11.2: quando o agente roda a suíte de testes como tarefa em segundo plano, o Claude Code retoma a sessão quando ela termina, e a sessão informa um segundo `result`. O custo dele é o total acumulado, mas os tokens cobrem só a parte retomada, então o relatório mostrava uma fração da contagem real (170k tokens de entrada numa fase de $2,87 que usou 4,7M). Agora o ralph soma os tokens e fica com o maior custo; o `--summary` também soma o tempo e os turnos. A retomada mostra `session resumed — a background task the agent started has finished` em vez de um segundo `session started`.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

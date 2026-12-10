@@ -938,6 +938,41 @@ class CostAndTokens(RalphCase):
         self.assertIn("Cost: $0.50 at API prices", proc.stdout, self.show(proc))
         self.assertIn("tokens 303k in (300k from cache) · 4k out", proc.stdout, self.show(proc))
 
+    def resumed_call(self) -> dict:
+        """0.11.2: a session resumed after a background task ends with two `result` events.
+
+        Both carry the session's running cost; the second's tokens cover only the resumed part.
+        """
+        first = dict(paid(2.5, cache_read=4_000_000, out=30000, text="Waiting for the background suite."),
+                     type="result", duration_ms=400_000, num_turns=60)
+        return {"write": {"a.txt": "a"},
+                "events": [first, {"type": "system", "subtype": "init"}],
+                "result": dict(paid(2.5, cache_read=169_000, out=1500, text="RALPH-TASK 1 DONE"),
+                               duration_ms=13_000, num_turns=1)}
+
+    def test_a_resumed_session_adds_its_tokens_and_keeps_its_cost(self) -> None:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [self.resumed_call()])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("Cost: $2.50 at API prices", proc.stdout, self.show(proc))
+        entry = self.ledger_entry()
+        self.assertAlmostEqual(entry["cost_usd"], 2.5)
+        self.assertEqual(entry["tokens"], {"input": 2000, "cache_write": 4000, "cache_read": 4_169_000,
+                                           "output": 31500})
+        self.assertEqual(proc.stdout.count("session started"), 1, self.show(proc))
+        self.assertIn("session resumed — a background task the agent started has finished", proc.stdout)
+
+    def test_the_summary_adds_up_a_resumed_session(self) -> None:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        proc = self.run_ralph("PLAN.md", [self.resumed_call()])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        out = subprocess.run([sys.executable, str(RALPH), "--summary"], cwd=self.proj, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=60,
+                             env=dict(os.environ, PYTHONIOENCODING="utf-8")).stdout
+        self.assertIn("### Implementation session 1 · success · 6m 53s · 61 turns · $2.50", out)
+
     def test_fix_cycles_and_the_verifier_add_up(self) -> None:
         self.write("PLAN.md", self.PLAN)
         self.need("a.txt")

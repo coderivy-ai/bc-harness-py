@@ -61,6 +61,12 @@ committing a log or a plan no longer re-runs the suite. A phase commit holds onl
 phase changed; files already changed or untracked before it (a saved log, your own edits) are left
 out and listed.
 
+Fixed in 0.11.2. A session the agent left waiting on a background task (a test suite, say) resumes
+when it ends and reports a second `result`: its cost is the session's running total, but its tokens
+cover only the resumed part. ralph now adds the tokens (and, in --summary, the time and turns) and
+keeps the larger cost, so a resumed session no longer shows a fraction of its tokens. The second
+`init` prints "session resumed", not a second "session started".
+
 New in 0.9.0. Gate 2b, named tests: after the suite passes, ralph checks that every test
 the phase names for a pending task exists — each `test_x` on a Feature tests / Tests /
 Testes line or under it (`def test_x` in Python, the name as a word in other languages),
@@ -346,6 +352,23 @@ class Usage:
         return cls(float(cost) if isinstance(cost, (int, float)) else 0.0, count("input_tokens"),
                    count("cache_creation_input_tokens"), count("cache_read_input_tokens"),
                    count("output_tokens"), True)
+
+    @staticmethod
+    def combine(earlier: Usage | None, later: Usage | None) -> Usage | None:
+        """One session's usage across its `result` events.
+
+        A session resumed after a background task (a test suite the agent left
+        running, say) ends with a second `result`. Its total_cost_usd is the
+        session's running total, but its token counts cover only the resumed
+        part: keep the larger cost, add the tokens.
+        """
+        if earlier is None or not earlier.reported:
+            return later
+        if later is None or not later.reported:
+            return earlier
+        return Usage(max(earlier.cost_usd, later.cost_usd), earlier.input + later.input,
+                     earlier.cache_write + later.cache_write, earlier.cache_read + later.cache_read,
+                     earlier.output + later.output, True)
 
     def add(self, other: Usage | None) -> None:
         if other is None or not other.reported:
@@ -1572,7 +1595,8 @@ class StreamProgress:
         self.result: str | None = None
         self.saw_result = False        # gate 0: a session that really ended emits one `result`
         self.error: str | None = None  # its subtype when that result says is_error
-        self.usage: Usage | None = None  # cost and tokens the result event reports
+        self.usage: Usage | None = None  # cost and tokens the result event(s) report
+        self.inits = 0                   # a second `init` is the session resuming after a background task
         # The task in progress: (label, number or None for a fix, started_at, edits at start).
         self.current: tuple[str, int | None, float, int] | None = None
 
@@ -1651,7 +1675,11 @@ class StreamProgress:
         kind = event.get("type")
         top_level = event.get("parent_tool_use_id") is None   # subagent chatter is skipped
         if kind == "system" and event.get("subtype") == "init" and self.level != "off":
-            self._emit("session started — the agent reads the conventions and sources first")
+            if self.inits:
+                self._emit("session resumed — a background task the agent started has finished")
+            else:
+                self._emit("session started — the agent reads the conventions and sources first")
+            self.inits += 1
         elif kind == "assistant" and top_level:
             for block in (event.get("message") or {}).get("content") or []:
                 if not isinstance(block, dict):
@@ -1668,7 +1696,7 @@ class StreamProgress:
         elif kind == "result":
             self.result = event.get("result") or ""
             self.saw_result = True
-            self.usage = Usage.from_event(event)
+            self.usage = Usage.combine(self.usage, Usage.from_event(event))
             if event.get("is_error"):
                 self.error = str(event.get("subtype") or "error")
             if event.get("is_error") or event.get("api_error_status"):
@@ -1841,13 +1869,15 @@ def _summarize_events(lines: list[str], role: str) -> list[SessionSummary]:
                     s.failed_commands.append(command)
         elif kind == "result":
             s.outcome = "success" if not event.get("is_error") else str(event.get("subtype") or "error")
+            # A session resumed after a background task has a second `result`:
+            # time, turns and tokens add up; the reply is the last one.
             if isinstance(event.get("duration_ms"), (int, float)):
-                s.seconds = event["duration_ms"] / 1000
+                s.seconds = (s.seconds or 0) + event["duration_ms"] / 1000
             if isinstance(event.get("num_turns"), int):
-                s.turns = event["num_turns"]
-            s.usage = Usage.from_event(event)
+                s.turns = (s.turns or 0) + event["num_turns"]
+            s.usage = Usage.combine(s.usage, Usage.from_event(event))
             s.reply = str(event.get("result") or "")
-            s.discovered += _DISCOVERED_LINE.findall(s.reply)
+            s.discovered += [d for d in _DISCOVERED_LINE.findall(s.reply) if d not in s.discovered]
     return sessions
 
 
