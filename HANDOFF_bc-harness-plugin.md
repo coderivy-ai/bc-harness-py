@@ -23,8 +23,7 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.11.
   ../../search_project/.venv/Scripts/python.exe -m pytest -q test_ralph_py.py   # 119 passed, 1 skipped (2026-12-09)
   bash test-venv-guard.sh ; bash test-ralph.sh ; bash check-shell.sh
   ```
-- **Installed plugin:** 0.11.0, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.11.0/`
-  (0.11.1 is in the repo but not yet installed: after it is pushed, run the two reinstall commands below)
+- **Installed plugin:** 0.11.1, at `C:/Users/lcgue/.claude/plugins/cache/beer-and-code/bc-harness-py/0.11.1/`
   (switched 2026-12-09: uninstall, `marketplace remove beer-and-code`, `marketplace add <bc-harness-py>`, install;
   settings.json `extraKnownMarketplaces` was rewritten to the new path by Claude Code). The install records the
   repo's commit (`gitCommitSha` in installed_plugins.json), but the plugin loads in place from the folder (§6).
@@ -33,7 +32,8 @@ Written 2026-12-03 from the files on disk; last updated 2026-12-09 (plugin 0.11.
     ```bash
     .venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input <PHASES.md>
     ```
-  - After a source change, bump the version in both `.claude-plugin/plugin.json` and `marketplace.json`. Then the user reinstalls with `claude plugin marketplace update beer-and-code` and `claude plugin install bc-harness-py@beer-and-code`.
+  - After a source change, bump the version in both `.claude-plugin/plugin.json` and `marketplace.json`. Then the user runs `claude plugin update bc-harness-py@beer-and-code`.
+    The marketplace here is a **directory** source (known_marketplaces.json → this folder), so `/reload-plugins`, `marketplace update` and `install` only re-read the folder: none of them creates the new `cache/.../<version>/` copy, and a ralph command with the new version in its path fails with "can't open file" (seen 2026-12-09 on 0.11.1). `plugin update` re-records the version and writes that copy. Participants install from GitHub, where `marketplace update` + `install` is right; their docs stay as they are.
 - **Scratchpad:** older scripts live in this session's scratchpad: `C:\Users\lcgue\AppData\Local\Temp\claude\2353b1fd61d3eeef\7a685b22-86d1-4a7a-92d7-4d750f564d0b\scratchpad\`.
   - **Tutorial edit scripts:** `edit_tutorial_07x.py` and `edit_tutorial_desktop.py`.
   - **Deck slide scripts:** `deck/make_slide.py` and `deck/make_arch_slide.py`.
@@ -240,8 +240,8 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 0. **A new plugin version** (ask before committing or pushing): edit in `GitHub/bc-harness-py/`, bump both
    manifests, commit with the README's "New in" text as the message, tag `vX.Y.Z`, push `main` with
-   `--follow-tags`, then the user reinstalls (`claude plugin marketplace update beer-and-code`, `claude plugin
-   install bc-harness-py@beer-and-code`). Keep caches and PDFs out of commits: `git add -A` picked up
+   `--follow-tags`, then the user runs `claude plugin update bc-harness-py@beer-and-code` (not `marketplace update` +
+   `install`: for this directory marketplace those don't create the new cache folder, §1). Keep caches and PDFs out of commits: `git add -A` picked up
    `scripts/__pycache__/ralph.cpython-312.pyc` in 0.11.0 (it stays in the `v0.11.0` tag); since `4ccb261` the
    `.gitignore` ignores `__pycache__/`, `*.pyc`, `.pytest_cache/` and `.ruff_cache/`. Check `git status` before committing.
 
@@ -271,7 +271,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 - **venv-guard blocks bare `python`** when the shell's cwd is a project with `.venv/` (e.g. after `cd search_project`). Use `../../search_project/.venv/Scripts/python.exe` for the plugin's scripts; its ruff has more rules than the global one (12 pre-existing findings in ralph.py + tests, 0.8.0).
 
 - **Edit the right ralph.py.** The plugin folder isn't git: no `git show HEAD:`. To prove a test red against an older version, point `RALPH_PY` at the cache copy, e.g. `…/cache/beer-and-code/bc-harness-py/0.7.3/scripts/ralph.py`.
-  - Users run the **cache** copy, so source changes need a version bump and a reinstall.
+  - Users run the **cache** copy, so source changes need a version bump and `claude plugin update` (here) or `marketplace update` + `install` (GitHub installs).
 - **Don't write Python inside Bash heredocs.** `'\\n'` and escapes in them broke twice; use the Edit tool, or write a `.py` file and run it.
 - **Pyright noise.** It flags `figures.py` with "Module is not callable" because `figures` is both a module and a file name. The scripts run fine; ignore it.
 - **The deck can't simply be rebuilt.** The live pptx was themed in PowerPoint and then post-processed (`recolor_company.py`, then `retheme_brand.py`).
