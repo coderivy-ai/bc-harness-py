@@ -45,7 +45,7 @@ The harness is **stack-agnostic**: language, framework, commands, and convention
    │            /plan "<feature description>"        │
    │            (.spec/features/<slug>/)             │
    ▼                                                 │
- project-phases.md  or  PHASES.md ──► /prepare ──► scripts/ralph.sh
+ project-phases.md  or  PHASES.md ──► /prepare ──► scripts/ralph.py
                                       (env,        (autonomous execution
                                        tooling,     with 4 gates)
                                        dry run)
@@ -58,7 +58,7 @@ Three independent pipelines that fit together:
 
 1. **`/init`** — from zero to a project build plan (description → user stories → schema → phases).
 2. **`/plan`** — from a feature description to a formal SPEC + phased plan, ready for execution.
-3. **`ralph.sh`** — executes any phase document autonomously, one fresh agent session per phase, with mechanical gates and one commit per completed phase.
+3. **ralph** — executes any phase document autonomously, one fresh agent session per phase, with mechanical gates and one commit per completed phase. `/prepare` points to `scripts/ralph.py`; `scripts/ralph.sh` is the original bash runner, still included.
 
 Cross-cutting: **`/ai-context`** keeps the context tree (`AGENTS.md`, `CLAUDE.md`, `docs/agents/*.md`) in sync with the real code.
 
@@ -117,7 +117,9 @@ To work on the plugin itself, clone this repository and add the marketplace from
 
 Commands are namespaced: `/bc-harness-py:init`, `/bc-harness-py:plan`, `/bc-harness-py:prepare`, etc. (abbreviated without the namespace throughout this document).
 
-`ralph.sh` is a standalone bash script — copy or reference `scripts/ralph.sh` and run it directly in the target project's repository.
+ralph runs in its own terminal, not inside Claude Code. `/prepare` (and `/plan`) print the command for your project: `scripts/ralph.py` from the installed plugin, run with the project's Python. It needs no git (`--no-git`) and runs natively on Windows.
+
+`scripts/ralph.sh`, the original bash runner, is still included ([its section](#scriptsralphsh--execution-orchestrator)); it runs in the target project's repository.
 
 **ralph.sh prerequisites:**
 
@@ -146,7 +148,7 @@ Every generated artifact carries a **stamp** of its inputs on line 3 (`file@sha2
 - **`/init:project-description`** — interviews the developer, discovers the stack, and produces a structured project description.
 - **`/init:user-stories`** — derives structured, testable user stories from the description.
 - **`/init:database-schema`** — derives a suggested database schema in DBML.
-- **`/init:project-phases`** — plans the build into numbered, agent-ready phases with tasks, acceptance criteria, and feature tests. **This is `ralph.sh`'s default input.** Reads `.spec/init/design/` when present (screen/component refs).
+- **`/init:project-phases`** — plans the build into numbered, agent-ready phases with tasks, acceptance criteria, and feature tests. **This is ralph's default input.** Reads `.spec/init/design/` when present (screen/component refs).
 
 #### The 12 production layers (Operational Profile)
 
@@ -181,7 +183,7 @@ Produces, under `.spec/features/<slug>/`:
 |---|---|
 | `SPEC.md` | Formal specification in GEARS syntax, with RIGID/FLEXIBLE sections, AS IS / TO BE diagrams, and binary acceptance criteria |
 | `PLAN.md` | Architecture-aware task decomposition with dependency phases, risks, and validation criteria |
-| `PHASES.md` | The PLAN rendered in the format executable by `ralph.sh` |
+| `PHASES.md` | The PLAN rendered in the format ralph executes (`ralph.py`, `ralph.sh`) |
 | `openapi.yaml` / `service.proto` / `asyncapi.yaml` | Formal contracts, when the SPEC declares an API surface (conditional) |
 
 Key characteristics:
@@ -191,10 +193,11 @@ Key characteristics:
 - **Human checkpoints** at every step: confirmation of the normalized input, SPEC approval, ambiguity resolution, decomposition sign-off.
 - **Two-phase clarifier** — the agent analyzes the SPEC and returns prioritized questions; the router presents them to the developer and re-invokes the agent with the answers, which updates the SPEC in-place.
 - **Architecture gate** — requires `AGENTS.md` / `docs/agents/` (or warns and flags `architecture_reference_status: missing`). The pipeline never plans silently without architecture context.
-- **Never writes application code.** The close-out points at the execution handoff:
+- **Never writes application code.** The close-out prints the execution handoff, with real paths — validate and dry-run the plan, then run ralph:
 
 ```bash
-./ralph.sh .spec/features/<slug>/PHASES.md
+/bc-harness-py:prepare --plan .spec/features/<slug>/PHASES.md
+.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input .spec/features/<slug>/PHASES.md
 ```
 
 ### `/ai-context` — canonical context tree
@@ -255,6 +258,8 @@ Core rules:
 Typical order on an existing codebase: `/ai-context` → `/prepare` → `/plan "<feature>"` → `/prepare` again (validates and dry-runs the new `PHASES.md`) → ralph.
 
 ## `scripts/ralph.sh` — execution orchestrator
+
+> The original Beer and Code runner, kept for parity and for projects that already use it. `/prepare` and `/plan` point to [`scripts/ralph.py`](#scriptsralphpy--the-runner-prepare-points-to), which runs the same plans without bash or git and has gained more checks since (gate 2b, the gate 2 baseline, the scope check, the appetite, cost reports). `ralph.sh` keeps the live panel (`ralph-watch.sh`) and the codex engine.
 
 Reads a phase document, splits it on the `## Phase N: <title>` heading, and feeds each phase to a **fresh** Codex CLI or Claude Code session, with no human interaction from start to finish.
 
@@ -402,9 +407,11 @@ Validated at preflight:
 - Sub-phases as `### Phase N.M:` (do not become their own session)
 - Any other `## ` heading ends the previous phase's capture
 
-## `scripts/ralph.py` — live progress
+## `scripts/ralph.py` — the runner `/prepare` points to
 
-Since 0.5.0, `ralph.py` shows where a phase is while it runs, instead of staying silent until the session ends. It uses the same progress protocol as `ralph.sh`: the session runs with `--output-format stream-json`, and the prompt tells the agent to write `RALPH-TASK <n> START` before item *n* and `RALPH-TASK <n> DONE` once its code and tests are ready. ralph prints a line for each, with the item's title taken from the plan:
+The Python runner: the same plans, phases and gates 0–3 as `ralph.sh`, git optional, native on Windows, run from the installed plugin with the line `/prepare` prints. The notes below describe what each version added.
+
+**Live progress (0.5.0).** Since 0.5.0, `ralph.py` shows where a phase is while it runs, instead of staying silent until the session ends. It uses the same progress protocol as `ralph.sh`: the session runs with `--output-format stream-json`, and the prompt tells the agent to write `RALPH-TASK <n> START` before item *n* and `RALPH-TASK <n> DONE` once its code and tests are ready. ralph prints a line for each, with the item's title taken from the plan:
 
 ```
 [12:41:44]   session started — the agent reads the conventions and sources first
@@ -693,7 +700,7 @@ About `check-init-drift.sh`: the four `commands/init/*.md` files **intentionally
 - **Thin routers, agents own the content** — commands orchestrate, verify artifacts on disk, and report; they never author SPEC/PLAN/docs or tooling.
 - **Trust, but verify** — every artifact delivered by an agent is mechanically validated (existence, headings, counts) by the router.
 - **Reality ≠ intent** — `/ai-context` documents only what is implemented; `.spec/` is invisible to it. The `.spec/` chain documents intent.
-- **No git writes from commands** — the developer reviews with `git diff` and commits manually. The only thing that commits is `ralph.sh`, by design (one commit per validated phase).
+- **No git writes from commands** — the developer reviews with `git diff` and commits manually. The only thing that commits is ralph, by design (one commit per validated phase).
 - **No secrets** — `.env` is never read; env var names come from `.env.example` only.
 - **Explicit, never blocking staleness** — sha256 stamps detect outdated inputs; the decision always belongs to the developer.
 

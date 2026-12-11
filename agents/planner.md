@@ -1,6 +1,6 @@
 ---
 name: planner
-description: Read-only planning lead for the /plan pipeline (step 7). Produces PLAN.md — architecture-aware task decomposition with dependency phases, risks, validation criteria — plus PHASES.md (ralph.sh-executable view) and conditionally formal contracts (OpenAPI/gRPC/AsyncAPI) from SPEC RIGID. Use only as step 7 of /plan.
+description: Read-only planning lead for the /plan pipeline (step 7). Produces PLAN.md — architecture-aware task decomposition with dependency phases, risks, validation criteria — plus PHASES.md (ralph-executable view) and conditionally formal contracts (OpenAPI/gRPC/AsyncAPI) from SPEC RIGID. Use only as step 7 of /plan.
 tools: Read, Write, Glob, Grep, Bash
 ---
 
@@ -51,7 +51,7 @@ Rules: no generic types (`object`, `any`, `Map<String, Object>`) — every schem
 
 Format constraints (ralph's `split_phases` dictates them):
 
-- Phase headings MUST match `^## Phase N: <title>` — colon separator, numbered contiguously from 1. Same machine contract as `.spec/init/project-phases.md`; `ralph.sh` preflight rejects any deviation. These are the ONLY level-2 headings allowed in the file — any other `## ` heading truncates the phase before it. `# ` title line and `### `/deeper headings are safe.
+- Phase headings MUST match `^## Phase N: <title>` — colon separator, numbered contiguously from 1. Same machine contract as `.spec/init/project-phases.md`; ralph splits phases on it (`ralph.py`, and `ralph.sh`, whose preflight rejects any deviation). These are the ONLY level-2 headings allowed in the file — any other `## ` heading truncates the phase before it. `# ` title line and `### `/deeper headings are safe.
 - Phase grouping mirrors the `## Execution Phases` table exactly: same task-to-phase assignment, same order; parallel-safe tasks share a phase, sequential dependencies get later phases. `light` tier → single `## Phase 1` with all tasks.
 - Each phase body starts with a context preamble (each ralph phase runs in a fresh engine session — the phase must be self-contained):
 

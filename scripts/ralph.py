@@ -103,18 +103,18 @@ COMPLETE / FAILED / STOPPED line the phase's (every attempt and the verifier); t
 report the run's cost and tokens plus the plan's total. The appetite ledger keeps cost_usd
 and tokens per phase. [c]hoose sessions use --output-format json so their cost counts too.
 
-Reads a phase plan (docs/project-phases.md), splits it into individual phases,
-and feeds each one to Claude Code for implementation, retrying on failure and
-committing after each success.
+Reads a phase plan (.spec/init/project-phases.md, or a feature's PHASES.md),
+splits it into individual phases, and feeds each one to Claude Code for
+implementation, retrying on failure and committing after each success (git is
+optional: --no-git).
 
-A Python sibling of scripts/ralph.sh. Behavior is the same; it is Python
-rather than bash so it runs natively on Windows without Git Bash, and so a
-Python project has one less moving part.
-
-This is the small, git-optional teaching loop that sits beside the full
-four-gate scripts/ralph.sh, which is the more capable tool: four gates, an
-independent verifier session, and a live dashboard. It does require git with
-a clean tree, which is the main reason this one exists.
+The Python counterpart of scripts/ralph.sh, the original bash runner, and the
+runner /prepare and /plan point to. It began as a small, git-optional teaching
+loop beside ralph.sh; since 0.7.0 it has the same four gates, the independent
+verifier included, and it has added more since (gate 2b, the gate 2 baseline,
+the scope check, the appetite, cost reports). It is Python rather than bash so
+it runs natively on Windows without Git Bash, and so a Python project has one
+less moving part. ralph.sh keeps its live dashboard and the codex engine.
 
 Usage limits are handled like ralph.sh does: when the account hits its limit, the
 script waits for the reset and re-runs the same attempt without consuming a

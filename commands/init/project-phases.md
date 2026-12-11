@@ -157,7 +157,7 @@ The appetite is Shape Up's fixed time, variable scope, and it is **optional**: `
 - Top-level phases: `Phase 1`, `Phase 2`, … Sub-phases: `Phase 5.1`, `Phase 5.2`, `Phase 5.3`, … so any unit can be referenced by number when handed to an agent.
 - Keep numbers **stable**; don't renumber existing phases when adding new ones.
 
-The heading format is not a style choice — it is a **machine contract** with `scripts/ralph.sh`, which executes this document phase by phase:
+The heading format is not a style choice — it is a **machine contract** with ralph (`scripts/ralph.py`, and the original `scripts/ralph.sh`), which executes this document phase by phase:
 
 - `split_phases` matches top-level headings against the regex `^##[[:space:]]+Phase[[:space:]]+[0-9]+` and cuts the document into **one file — one agent session — per `## Phase N:` heading**. A phase heading that deviates (wrong level, missing number, `Phase` misspelled or translated) silently disappears from the run.
 - Sub-phases **must** stay at level 3 (`### Phase N.M:`). Promoting one to `##` makes ralph split it into its own session, breaking the sizing rule that a parent and its sub-phases share one session.
@@ -249,7 +249,7 @@ head -1 "$F" | grep -qE '^# .+ — Project Phases$'
 [ "$(sed -n '3p' "$F")" = "<!-- inputs: project-description.md@sha256:$(sha256sum .spec/init/project-description.md | cut -c1-12) user-stories.md@sha256:$(sha256sum .spec/init/user-stories.md | cut -c1-12) database-schema.md@sha256:$(sha256sum .spec/init/database-schema.md | cut -c1-12) -->" ]
 grep -Fq '**Conventions:**' "$F"
 [ "$(grep -cE '^## Phase [0-9]+: ' "$F")" -ge 1 ]
-# phase heading format is a hard contract — scripts/ralph.sh splits phases by regex
+# phase heading format is a hard contract — ralph (ralph.py, ralph.sh) splits phases by regex
 # (both loops must print nothing)
 grep -E '^## Phase' "$F" | grep -vE '^## Phase [0-9]+: ' || true
 grep -E '^### Phase' "$F" | grep -vE '^### Phase [0-9]+\.[0-9]+: ' || true

@@ -18,7 +18,7 @@ O harness é **agnóstico de stack**: quem define linguagem, framework, comandos
    │            /plan "<descrição da feature>"       │
    │            (.spec/features/<slug>/)             │
    ▼                                                 │
- project-phases.md  ou  PHASES.md ──► /prepare ──► scripts/ralph.sh
+ project-phases.md  ou  PHASES.md ──► /prepare ──► scripts/ralph.py
                                       (ambiente,   (execução autônoma
                                        tooling,     com 4 gates)
                                        dry run)
@@ -31,7 +31,7 @@ Três pipelines independentes que se encaixam:
 
 1. **`/init`** — do zero ao plano de construção do projeto (descrição → user stories → schema → fases).
 2. **`/plan`** — de uma descrição de feature a SPEC formal + plano faseado, pronto para execução.
-3. **`ralph.sh`** — executa qualquer documento de fases de forma autônoma, uma sessão nova de agente por fase, com gates mecânicos e um commit por fase concluída.
+3. **ralph** — executa qualquer documento de fases de forma autônoma, uma sessão nova de agente por fase, com gates mecânicos e um commit por fase concluída. O `/prepare` aponta para o `scripts/ralph.py`; o `scripts/ralph.sh` é o runner original em bash, ainda incluído.
 
 Transversal a tudo: **`/ai-context`** mantém a árvore de contexto (`AGENTS.md`, `CLAUDE.md`, `docs/agents/*.md`) sincronizada com o código real.
 
@@ -90,7 +90,9 @@ Para trabalhar no próprio plugin, clone este repositório e adicione o marketpl
 
 Os comandos ficam disponíveis com namespace: `/bc-harness-py:init`, `/bc-harness-py:plan`, `/bc-harness-py:prepare`, etc. (nesta documentação, abreviados sem o namespace).
 
-O `ralph.sh` é um script bash independente — copie ou referencie `scripts/ralph.sh` e rode direto no repositório do projeto-alvo.
+O ralph roda no seu próprio terminal, não dentro do Claude Code. O `/prepare` (e o `/plan`) mostram o comando do seu projeto: o `scripts/ralph.py` do plugin instalado, rodado com o Python do projeto. Ele não precisa de git (`--no-git`) e roda nativamente no Windows.
+
+O `scripts/ralph.sh`, o runner original em bash, continua incluído ([sua seção](#scriptsralphsh--orquestrador-de-execução)); ele roda no repositório do projeto-alvo.
 
 **Pré-requisitos do ralph.sh:**
 
@@ -119,7 +121,7 @@ Cada artefato gerado carrega na linha 3 um **stamp** dos insumos (`arquivo@sha25
 - **`/init:project-description`** — entrevista o desenvolvedor, descobre a stack e produz a descrição estruturada do projeto.
 - **`/init:user-stories`** — deriva user stories estruturadas e testáveis da descrição.
 - **`/init:database-schema`** — deriva um schema de banco sugerido em DBML.
-- **`/init:project-phases`** — planeja a construção em fases numeradas, agent-ready, com tasks, acceptance criteria e feature tests. **É o input padrão do `ralph.sh`.** Lê `.spec/init/design/` quando existir (refs de telas/componentes).
+- **`/init:project-phases`** — planeja a construção em fases numeradas, agent-ready, com tasks, acceptance criteria e feature tests. **É o input padrão do ralph.** Lê `.spec/init/design/` quando existir (refs de telas/componentes).
 
 #### As 12 camadas de produção (Perfil Operacional)
 
@@ -154,7 +156,7 @@ Produz, sob `.spec/features/<slug>/`:
 |---|---|
 | `SPEC.md` | Especificação formal em GEARS, com seções RIGID/FLEXIBLE, diagramas AS IS / TO BE e acceptance criteria binários |
 | `PLAN.md` | Decomposição de tasks consciente da arquitetura, com fases de dependência, riscos e critérios de validação |
-| `PHASES.md` | Visão do PLAN no formato executável pelo `ralph.sh` |
+| `PHASES.md` | Visão do PLAN no formato que o ralph executa (`ralph.py`, `ralph.sh`) |
 | `openapi.yaml` / `service.proto` / `asyncapi.yaml` | Contratos formais, quando a SPEC declara superfície de API (condicional) |
 
 Características:
@@ -167,7 +169,8 @@ Características:
 - **Nunca escreve código de aplicação.** O fechamento aponta o handoff de execução:
 
 ```bash
-./ralph.sh .spec/features/<slug>/PHASES.md
+/bc-harness-py:prepare --plan .spec/features/<slug>/PHASES.md
+.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input .spec/features/<slug>/PHASES.md
 ```
 
 ### `/ai-context` — árvore de contexto canônica
@@ -228,6 +231,8 @@ Regras centrais:
 Ordem típica em um código existente: `/ai-context` → `/prepare` → `/plan "<feature>"` → `/prepare` de novo (valida e faz o dry run do novo `PHASES.md`) → ralph.
 
 ## `scripts/ralph.sh` — orquestrador de execução
+
+> O runner original do Beer and Code, mantido por paridade e para projetos que já o usam. O `/prepare` e o `/plan` apontam para o [`scripts/ralph.py`](#scriptsralphpy--o-runner-para-o-qual-o-prepare-aponta), que roda os mesmos planos sem bash nem git e ganhou mais verificações desde então (gate 2b, baseline do gate 2, scope check, appetite, relatórios de custo). O `ralph.sh` mantém o painel ao vivo (`ralph-watch.sh`) e a engine codex.
 
 Lê um documento de fases, quebra pelo heading `## Phase N: <título>` e alimenta cada fase a uma sessão **nova** do Codex CLI ou Claude Code, sem interação humana, do início ao fim.
 
@@ -373,9 +378,11 @@ Validado no preflight:
 - Sub-fases em `### Phase N.M:` (não viram sessão própria)
 - Qualquer outro `## ` encerra a captura da fase anterior
 
-## `scripts/ralph.py` — progresso ao vivo
+## `scripts/ralph.py` — o runner para o qual o `/prepare` aponta
 
-Desde a 0.5.0, o `ralph.py` mostra onde a fase está enquanto ela roda, em vez de ficar em silêncio até a sessão terminar. Ele usa o mesmo protocolo de progresso do `ralph.sh`: a sessão roda com `--output-format stream-json`, e o prompt manda o agente escrever `RALPH-TASK <n> START` antes do item *n* e `RALPH-TASK <n> DONE` quando o código e os testes dele estiverem prontos. O ralph imprime uma linha para cada um, com o título do item tirado do plano:
+O runner em Python: os mesmos planos, fases e gates 0–3 do `ralph.sh`, git opcional, nativo no Windows, rodado a partir do plugin instalado com a linha que o `/prepare` mostra. As notas abaixo descrevem o que cada versão acrescentou.
+
+**Progresso ao vivo (0.5.0).** Desde a 0.5.0, o `ralph.py` mostra onde a fase está enquanto ela roda, em vez de ficar em silêncio até a sessão terminar. Ele usa o mesmo protocolo de progresso do `ralph.sh`: a sessão roda com `--output-format stream-json`, e o prompt manda o agente escrever `RALPH-TASK <n> START` antes do item *n* e `RALPH-TASK <n> DONE` quando o código e os testes dele estiverem prontos. O ralph imprime uma linha para cada um, com o título do item tirado do plano:
 
 ```
 [12:41:44]   session started — the agent reads the conventions and sources first
@@ -664,6 +671,6 @@ Sobre o `check-init-drift.sh`: os quatro `commands/init/*.md` **inlinam de prop�
 - **Roteadores finos, agentes donos do conteúdo** — comandos orquestram, verificam artefatos em disco e reportam; nunca autoram SPEC/PLAN/docs nem tooling.
 - **Confie, mas verifique** — todo artefato entregue por agente é validado mecanicamente (existência, headings, contagens) pelo roteador.
 - **Realidade ≠ intenção** — `/ai-context` documenta só o implementado; `.spec/` é invisível para ele. A cadeia `.spec/` documenta a intenção.
-- **Sem escrita em git pelos comandos** — o desenvolvedor revisa com `git diff` e commita manualmente. O único que commita é o `ralph.sh`, por design (um commit por fase validada).
+- **Sem escrita em git pelos comandos** — o desenvolvedor revisa com `git diff` e commita manualmente. O único que commita é o ralph, por design (um commit por fase validada).
 - **Sem segredos** — `.env` nunca é lido; nomes de variáveis vêm de `.env.example`.
 - **Staleness explícita, nunca bloqueante** — stamps sha256 detectam insumos desatualizados; a decisão é sempre do desenvolvedor.
