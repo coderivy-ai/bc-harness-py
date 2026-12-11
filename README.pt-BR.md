@@ -544,6 +544,20 @@ Corrigido na 0.11.1, a partir da primeira execução `--step` real com o baselin
 
 Corrigido na 0.11.2: quando o agente roda a suíte de testes como tarefa em segundo plano, o Claude Code retoma a sessão quando ela termina, e a sessão informa um segundo `result`. O custo dele é o total acumulado, mas os tokens cobrem só a parte retomada, então o relatório mostrava uma fração da contagem real (170k tokens de entrada numa fase de $2,87 que usou 4,7M). Agora o ralph soma os tokens e fica com o maior custo; o `--summary` também soma o tempo e os turnos. A retomada mostra `session resumed — a background task the agent started has finished` em vez de um segundo `session started`.
 
+Novo na 0.12.0 — teto de custo. O appetite pode limitar quanto um plano custa, em dólares ou em tokens:
+
+- **No plano:** `<!-- appetite: phases=4 agent-minutes=120 cost-usd=15 -->`, ou `tokens=20M` para um teto em tokens. Um re-bet pode mudá-lo.
+- **Para um run:** `--appetite-cost 15` (ou `$15`) limita dólares a preços de API; `--appetite-cost 20M` (ou `800k`) limita tokens. `--appetite-cost-unit usd|tokens` diz a unidade explicitamente. A linha de comando vence o plano.
+- **Tokens contam tudo:** entrada, escrita no cache, leitura do cache e saída — o mesmo total que o relatório mostra.
+- **Como para:** como os outros sinais do appetite, antes de cada fase. Se o plano já gastou mais que o teto, ou a projeção (gasto + média das fases terminadas x fases restantes) passa dele, o ralph pede para cortar escopo, refazer a aposta ou parar (`--on-budget stop` para com código de saída 3). Uma fase que já está rodando nunca é interrompida.
+- **Refazer a aposta e continuar:** num terminal, `[r]e-bet` pede o novo teto mostrando o gasto e a projeção (`New cost cap [$15.00; spent $9.65, projected $18.40]:`), registra no plano com o seu motivo, e o run continua. Um plano limitado só por custo pergunta só o custo. O re-bet também substitui `--appetite-cost` (ou `--appetite-minutes` / `--appetite-phases`) pelo resto daquele run, para a mesma pergunta não voltar.
+- **Sem teto** nada é limitado. De todo modo, cada fase agora termina com quanto custou e quanto o plano custou até agora, sempre nas duas unidades:
+
+```
+[22:47:25]   cost: this phase $2.87 · tokens 4.7M in (4.6M from cache) · 36k out
+[22:47:25]   cost: plan so far $9.65 · tokens 15.2M in (14.9M from cache) · 120k out · cap $15.00, $5.35 left
+```
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

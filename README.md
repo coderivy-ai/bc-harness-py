@@ -573,6 +573,20 @@ Fixed in 0.11.1, from the first real `--step` run with the baseline:
 
 Fixed in 0.11.2: when the agent runs the test suite as a background task, Claude Code resumes the session once it ends, and the session reports a second `result`. Its cost is the running total, but its tokens cover only the resumed part, so the report showed a fraction of the real count (170k tokens in for a $2.87 phase that used 4.7M). ralph now adds the tokens up and keeps the larger cost; `--summary` also adds the time and turns. The resume prints `session resumed — a background task the agent started has finished` instead of a second `session started`.
 
+New in 0.12.0 — cost cap. The appetite can cap what a plan costs, in dollars or tokens:
+
+- **In the plan:** `<!-- appetite: phases=4 agent-minutes=120 cost-usd=15 -->`, or `tokens=20M` for a token cap. A re-bet can change it.
+- **For one run:** `--appetite-cost 15` (or `$15`) caps dollars at API prices; `--appetite-cost 20M` (or `800k`) caps tokens. `--appetite-cost-unit usd|tokens` names the unit explicitly. The command line wins over the plan.
+- **Tokens count everything:** input, cache writes, cache reads and output — the same total the report shows.
+- **How it stops:** like the other appetite signals, before each phase. If the plan has already spent more than the cap, or the projection (spent + the average of the finished phases x the phases left) is above it, ralph asks you to hammer the scope, re-bet or stop (`--on-budget stop` stops with exit code 3). A phase that is already running is never cut off.
+- **Re-bet and continue:** at a terminal, `[r]e-bet` asks for the new cap, showing what was spent and projected (`New cost cap [$15.00; spent $9.65, projected $18.40]:`), records it in the plan with your reason, and the run goes on. A plan capped by cost alone is asked for the cost alone. A re-bet also replaces `--appetite-cost` (or `--appetite-minutes` / `--appetite-phases`) for the rest of that run, so the same question does not come back.
+- **Without a cap** nothing is capped. Either way, every phase now ends with what it cost and what the plan has cost so far, always in both units:
+
+```
+[22:47:25]   cost: this phase $2.87 · tokens 4.7M in (4.6M from cache) · 36k out
+[22:47:25]   cost: plan so far $9.65 · tokens 15.2M in (14.9M from cache) · 120k out · cap $15.00, $5.35 left
+```
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

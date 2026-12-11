@@ -131,7 +131,7 @@ class RalphCase(unittest.TestCase):
     def run_ralph(
         self, plan_rel: str, calls: list[dict], *extra: str,
         test_cmd: str | None = "default", git: bool = False, env_extra: dict | None = None,
-        verify: list[dict] | None = None,
+        verify: list[dict] | None = None, answers: str | None = None,
     ) -> subprocess.CompletedProcess:
         calls_file = self.state / "calls.json"
         calls_file.write_text(json.dumps(calls), encoding="utf-8")
@@ -156,6 +156,12 @@ class RalphCase(unittest.TestCase):
             test_cmd = f'"{sys.executable}" check.py'
         if test_cmd is not None:
             cmd += ["--test-cmd", test_cmd]
+        if answers is not None:   # typed answers to ralph's questions, as if at a terminal
+            env["RALPH_FORCE_INTERACTIVE"] = "1"
+            return subprocess.run(
+                cmd, cwd=self.proj, env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", input=answers, timeout=120,
+            )
         return subprocess.run(
             cmd, cwd=self.proj, env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120,
@@ -915,6 +921,133 @@ def paid(cost: float, inp: int = 1000, cache_write: int = 2000, cache_read: int 
     return {"subtype": "success", "is_error": False, "result": text, "total_cost_usd": cost,
             "usage": {"input_tokens": inp, "cache_creation_input_tokens": cache_write,
                       "cache_read_input_tokens": cache_read, "output_tokens": out}}
+
+
+class CostCap(RalphCase):
+    """0.12.0: --appetite-cost caps the plan's cost (dollars or tokens); every phase reports both."""
+
+    PHASES = ("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n", "## Phase 2: More\n\n- [ ] Create `b.txt`\n")
+    CALLS = [{"write": {"a.txt": "a"}, "result": paid(0.5)}, {"write": {"b.txt": "b"}, "result": paid(0.5)}]
+
+    def go(self, *extra: str, appetite: str = "none", answers: str | None = None) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", f"# Plan\n\n<!-- appetite: {appetite} -->\n\n" + "\n".join(self.PHASES))
+        self.need("a.txt")
+        return self.run_ralph("PLAN.md", self.CALLS, *extra, answers=answers)
+
+    # --- re-bet and continue, at a terminal -------------------------------------
+    def test_a_re_bet_of_the_plan_cap_continues_the_run(self) -> None:
+        proc = self.go("--on-budget", "ask", appetite="cost-usd=0.75", answers="r\n2\nimage towers cost more\n")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 2)
+        self.assertIn("New cost cap [$0.75; spent $0.50, projected $1.00]:", proc.stdout, self.show(proc))
+        self.assertNotIn("New phases appetite", proc.stdout)      # a cost-only plan is asked for the cost only
+        self.assertNotIn("New agent-minutes appetite", proc.stdout)
+        self.assertIn("cap $2.00, $1.00 left", proc.stdout)
+        self.assertIn('cost-usd=2 reason="image towers cost more"', (self.proj / "PLAN.md").read_text(encoding="utf-8"))
+
+    def test_a_re_bet_replaces_the_command_line_cap_for_the_rest_of_the_run(self) -> None:
+        proc = self.go("--appetite-cost", "0.75", "--on-budget", "ask", answers="r\n2\nmore budget\n")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 2)
+        self.assertIn("the re-bet replaces --appetite-cost for the rest of this run", proc.stdout, self.show(proc))
+        self.assertEqual(proc.stdout.count("APPETITE: the work is about to blow through the budget"), 1)
+        self.assertIn("cap $2.00, $1.00 left", proc.stdout)
+
+    def test_a_re_bet_keeps_asking_for_the_limits_the_plan_declares(self) -> None:
+        proc = self.go("--on-budget", "ask", appetite="phases=2 cost-usd=0.75",
+                       answers="r\n\n2\nmore budget\n")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("New phases appetite [2]:", proc.stdout, self.show(proc))
+        self.assertNotIn("New agent-minutes appetite", proc.stdout)
+        self.assertEqual(self.calls_made(), 2)
+
+    def test_without_a_cap_every_phase_reports_its_cost_and_the_plan_total(self) -> None:
+        proc = self.go()
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(proc.stdout.count("cost: this phase $0.50 · tokens 303k in (300k from cache) · 4k out"), 2,
+                         self.show(proc))
+        self.assertIn("cost: plan so far $0.50 · tokens 303k in (300k from cache) · 4k out\n", proc.stdout)
+        self.assertIn("cost: plan so far $1.00 · tokens 606k in (600k from cache) · 8k out\n", proc.stdout)
+        self.assertNotIn("· cap ", proc.stdout)
+        self.assertNotIn("cost cap", proc.stdout)
+
+    def test_a_dollar_cap_stops_before_a_phase_projected_to_exceed_it(self) -> None:
+        proc = self.go("--appetite-cost", "0.75", "--on-budget", "stop")
+        self.assertEqual(proc.returncode, 3, self.show(proc))
+        self.assertIn("cost: plan so far $0.50 · tokens 303k in (300k from cache) · 4k out · cap $0.75, $0.25 left",
+                      proc.stdout, self.show(proc))
+        self.assertIn("projected $1.00 ($0.50 spent + $0.50 per phase x 1 left), the cost cap is $0.75", proc.stdout)
+        self.assertEqual(self.calls_made(), 1)   # phase 2 never ran
+        self.assertFalse((self.proj / "b.txt").exists())
+
+    def test_a_token_cap_uses_every_token(self) -> None:
+        # 1k in + 2k cache write + 300k cache read + 4k out = 307k a phase
+        proc = self.go("--appetite-cost", "500k", "--on-budget", "stop")
+        self.assertEqual(proc.returncode, 3, self.show(proc))
+        self.assertIn("· cap 500k tokens, 193k tokens left", proc.stdout, self.show(proc))
+        self.assertIn("projected 614k tokens (307k tokens spent + 307k tokens per phase x 1 left), "
+                      "the cost cap is 500k tokens", proc.stdout)
+        self.assertIn("cost: this phase $0.50", proc.stdout)   # dollars are still reported
+
+    def test_the_unit_can_be_given_explicitly(self) -> None:
+        proc = self.go("--appetite-cost", "650000", "--appetite-cost-unit", "tokens")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("· cap 650k tokens, 36k tokens left", proc.stdout, self.show(proc))
+
+    def test_a_generous_cap_lets_every_phase_run(self) -> None:
+        proc = self.go("--appetite-cost", "$5", "--on-budget", "stop")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 2)
+        self.assertIn("· cap $5.00, $4.00 left", proc.stdout, self.show(proc))
+        self.assertIn("cost $1.00/$5.00", proc.stdout)   # the appetite line at the end
+
+    def test_the_plan_can_declare_the_cap(self) -> None:
+        proc = self.go("--on-budget", "stop", appetite="cost-usd=0.75")
+        self.assertEqual(proc.returncode, 3, self.show(proc))
+        self.assertIn("the cost cap is $0.75", proc.stdout, self.show(proc))
+
+    def test_the_command_line_wins_over_the_plan(self) -> None:
+        proc = self.go("--appetite-cost", "5", "--on-budget", "stop", appetite="cost-usd=0.75")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 2)
+
+    def test_bad_values_are_refused(self) -> None:
+        for extra, message in ((["--appetite-cost", "2M", "--appetite-cost-unit", "usd"], "k/M suffix"),
+                               (["--appetite-cost", "lots"], "not a cost"),
+                               (["--appetite-cost-unit", "tokens"], "needs --appetite-cost")):
+            proc = self.go(*extra)
+            self.assertEqual(proc.returncode, 2, self.show(proc))
+            self.assertIn(message, proc.stderr, self.show(proc))
+            self.assertEqual(self.calls_made(), 0)
+
+
+class CostCapRebet(unittest.TestCase):
+    """0.12.0: a re-bet can change the cost cap, in the cap's unit, and the plan then carries it."""
+
+    def setUp(self) -> None:
+        self.ralph = load_ralph()
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.plan = self.tmp / "PHASES.md"
+        self.plan.write_text("# Phases\n<!-- appetite: phases=4 tokens=5M -->\n\n## Phase 1: One\n- [ ] T01\n",
+                             encoding="utf-8")
+        self.ralph.log = self.ralph.success = self.ralph.warn = lambda *_a, **_k: None
+
+    def rebet(self, *answers: str) -> bool:
+        replies = iter(answers)
+        self.ralph._ask = lambda _prompt: next(replies)
+        return self.ralph.rebet(self.plan, self.ralph.read_appetite(self.plan, None, None))
+
+    def test_a_new_token_cap_is_recorded_and_read_back(self) -> None:
+        self.assertTrue(self.rebet("", "8M", "Phase 3 needs the image towers"))   # phases, cost, reason
+        self.assertIn("tokens=8000000", self.plan.read_text(encoding="utf-8"))
+        appetite = self.ralph.read_appetite(self.plan, None, None)
+        self.assertEqual((appetite.cost, appetite.cost_unit, appetite.phases), (8_000_000, "tokens", 4))
+
+    def test_an_unreadable_cap_changes_nothing(self) -> None:
+        before = self.plan.read_text(encoding="utf-8")
+        self.assertFalse(self.rebet("", "plenty", "reason"))
+        self.assertEqual(self.plan.read_text(encoding="utf-8"), before)
 
 
 class CostAndTokens(RalphCase):

@@ -137,6 +137,18 @@ terminal it stops with exit code 3 and leaves the phase pending; --yes never
 answers this question. --on-budget ask|stop|ignore changes that, and
 --appetite-phases / --appetite-minutes override the plan's values for one run.
 
+New in 0.12.0. A cost cap: `cost-usd=15` or `tokens=20M` in the appetite line, or
+--appetite-cost CAP for one run (15 or $15 = dollars at API prices; 20M or 800k =
+tokens; --appetite-cost-unit usd|tokens says which). Tokens count everything: input,
+cache writes, cache reads and output. The cap is the fourth appetite signal: spent,
+or projected (spent + average per finished phase x phases left), above the cap.
+At a terminal, [r]e-bet asks for the new cap (showing spent and projected), records it in the
+plan and the run continues; a re-bet also replaces the --appetite-* option it changed for the
+rest of the run. Without a cap nothing is capped. Either way, after every phase ralph prints what the
+phase cost and what the plan has cost so far, always in dollars and tokens:
+    cost: this phase $2.87 · tokens 4.7M in (4.6M from cache) · 36k out
+    cost: plan so far $9.65 · tokens 15.2M in (14.9M from cache) · 120k out · cap $15.00, $5.35 left
+
 Gates implemented here:
     0. the engine actually finished
     1. did the session write code? — recorded as a signal, never a verdict,
@@ -2311,10 +2323,32 @@ class Appetite:
     minutes: float | None = None
     history: list[str] | None = None   # the declared line plus every re-bet, in order
     none: bool = False                 # `<!-- appetite: none -->`: no budget, by explicit choice
+    cost: float | None = None          # cost cap (0.12.0), in cost_unit
+    cost_unit: str = "usd"             # "usd" (API prices) or "tokens" (all tokens, in + out)
 
     @property
     def declared(self) -> bool:
-        return self.phases is not None or self.minutes is not None
+        return self.phases is not None or self.minutes is not None or self.cost is not None
+
+    def cost_text(self, value: float) -> str:
+        return format_cap(value, self.cost_unit)
+
+
+def format_cap(value: float, unit: str) -> str:
+    return f"${value:.2f}" if unit == "usd" else f"{format_tokens(int(value))} tokens"
+
+
+def parse_cost(text: str, unit: str | None) -> tuple[float, str]:
+    """'15', '$15', '2.5M', '800k' -> (value, unit). A k/M suffix means tokens unless a unit says otherwise."""
+    m = re.fullmatch(r"\s*\$?\s*([0-9]+(?:\.[0-9]+)?)\s*([kKmM]?)\s*", text)
+    if not m:
+        raise ValueError(f"not a cost: {text!r} (use e.g. 15, $15, 2.5M or 800k)")
+    value = float(m.group(1)) * {"": 1, "k": 1_000, "m": 1_000_000}[m.group(2).lower()]
+    if unit is None:
+        unit = "tokens" if m.group(2) else "usd"
+    if unit == "usd" and m.group(2):
+        raise ValueError(f"{text!r} has a k/M suffix, which is for tokens: use --appetite-cost-unit tokens")
+    return value, unit
 
 
 def _read_lines(path: Path) -> tuple[list[str], str]:
@@ -2327,8 +2361,13 @@ def _write_lines(path: Path, lines: list[str], newline: str) -> None:
     path.write_bytes(newline.join(lines).encode("utf-8"))
 
 
-def read_appetite(input_file: Path, cli_phases: int | None, cli_minutes: float | None) -> Appetite:
-    """The plan's appetite line, updated by each appetite-override in order, then the CLI."""
+def read_appetite(input_file: Path, cli_phases: int | None, cli_minutes: float | None,
+                  cli_cost: str | None = None, cli_cost_unit: str | None = None) -> Appetite:
+    """The plan's appetite line, updated by each appetite-override in order, then the CLI.
+
+    A cost cap is `cost-usd=15` or `tokens=20M` in the plan, or --appetite-cost
+    (with --appetite-cost-unit) for one run.
+    """
     appetite = Appetite(history=[])
     if input_file.is_file():
         for line in _read_lines(input_file)[0]:
@@ -2346,8 +2385,15 @@ def read_appetite(input_file: Path, cli_phases: int | None, cli_minutes: float |
                         appetite.phases = int(value)
                     elif key == "agent-minutes":
                         appetite.minutes = float(value)
+                    elif key == "cost-usd":
+                        appetite.cost, appetite.cost_unit = parse_cost(value, "usd")
+                    elif key == "tokens":
+                        appetite.cost, appetite.cost_unit = parse_cost(value, "tokens")
                 except ValueError:
                     warn(f"  ignoring unreadable appetite value {key}={value}")
+    if cli_cost is not None:
+        appetite.cost, appetite.cost_unit = parse_cost(cli_cost, cli_cost_unit)
+        appetite.history.append(f"--appetite-cost {appetite.cost_text(appetite.cost)} (this run only)")
     if cli_phases is not None:
         appetite.phases = cli_phases
         appetite.history.append(f"--appetite-phases {cli_phases} (this run only)")
@@ -2429,6 +2475,42 @@ def record_engine_time(input_file: Path, phase: Phase, mark: tuple[float, Usage]
     APPETITE_LEDGER.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
 
 
+def entry_usage(entry: dict) -> Usage:
+    """A ledger entry's cost and tokens as a Usage (not reported when it has none)."""
+    tokens = entry.get("tokens") or {}
+    return Usage(float(entry.get("cost_usd", 0.0)), int(tokens.get("input", 0)), int(tokens.get("cache_write", 0)),
+                 int(tokens.get("cache_read", 0)), int(tokens.get("output", 0)),
+                 "cost_usd" in entry or bool(tokens))
+
+
+def plan_usage(input_file: Path) -> Usage:
+    """Everything the plan's sessions have cost so far, across runs."""
+    total = Usage()
+    for entry in _load_ledger()["plans"].get(input_file.as_posix(), {}).values():
+        total.add(entry_usage(entry))
+    return total
+
+
+def usage_in(usage: Usage, unit: str) -> float:
+    """A usage in the cap's unit: dollars, or every token (in, cache and out)."""
+    return usage.cost_usd if unit == "usd" else float(usage.total_input + usage.output)
+
+
+def report_phase_cost(phase_usage: Usage, input_file: Path, appetite: Appetite | None) -> None:
+    """After every phase: what it cost and what the plan has cost so far, in dollars and tokens."""
+    if not phase_usage.reported:
+        return
+    log(f"  cost: this phase {phase_usage.short()} · {phase_usage.tokens_text()}")
+    total = plan_usage(input_file)
+    line = f"  cost: plan so far {total.short()} · {total.tokens_text()}"
+    if appetite is not None and appetite.cost is not None:
+        spent = usage_in(total, appetite.cost_unit)
+        left = appetite.cost - spent
+        line += (f" · cap {appetite.cost_text(appetite.cost)}, "
+                 + (f"{appetite.cost_text(left)} left" if left >= 0 else f"{appetite.cost_text(-left)} over"))
+    log(line)
+
+
 @dataclass
 class BudgetStatus:
     active: int
@@ -2437,6 +2519,8 @@ class BudgetStatus:
     avg_min: float | None
     projected_min: float | None
     reasons: list[str]
+    spent_cost: float = 0.0              # in the cap's unit (0.12.0)
+    projected_cost: float | None = None
 
 
 def budget_status(input_file: Path, all_phases: list[Phase], appetite: Appetite) -> BudgetStatus:
@@ -2465,7 +2549,25 @@ def budget_status(input_file: Path, all_phases: list[Phase], appetite: Appetite)
                 f"projected {projected:.0f} agent-minutes ({spent:.0f} spent + {avg:.1f} per phase "
                 f"x {len(pending)} left), the appetite is {appetite.minutes:g}"
             )
-    return BudgetStatus(len(active), len(pending), spent, avg, projected, reasons)
+
+    # The cost cap: what the plan has spent, and the same projection as for minutes —
+    # the average of the finished phases times the phases left.
+    unit = appetite.cost_unit
+    spent_cost = sum(usage_in(entry_usage(e), unit) for e in spent_by_phase.values())
+    done_costs = [usage_in(entry_usage(spent_by_phase[p.filename]), unit)
+                  for p in active if is_done(p) and entry_usage(spent_by_phase.get(p.filename, {})).reported]
+    projected_cost = (spent_cost + sum(done_costs) / len(done_costs) * len(pending)) if done_costs else None
+    if appetite.cost is not None:
+        cap = appetite.cost_text(appetite.cost)
+        if spent_cost > appetite.cost:
+            reasons.append(f"{appetite.cost_text(spent_cost)} spent, the cost cap is {cap}")
+        elif projected_cost is not None and pending and projected_cost > appetite.cost:
+            reasons.append(
+                f"projected {appetite.cost_text(projected_cost)} ({appetite.cost_text(spent_cost)} spent + "
+                f"{appetite.cost_text(sum(done_costs) / len(done_costs))} per phase x {len(pending)} left), "
+                f"the cost cap is {cap}"
+            )
+    return BudgetStatus(len(active), len(pending), spent, avg, projected, reasons, spent_cost, projected_cost)
 
 
 def print_budget_report(status: BudgetStatus, appetite: Appetite) -> None:
@@ -2475,7 +2577,12 @@ def print_budget_report(status: BudgetStatus, appetite: Appetite) -> None:
         minutes += f"/{appetite.minutes:g}"
     if status.projected_min is not None:
         minutes += f" (projected {status.projected_min:.0f})"
-    log(f"  appetite: phases {phases} · agent-minutes {minutes} · {status.pending} phase(s) left")
+    cost = ""
+    if appetite.cost is not None:
+        cost = f" · cost {appetite.cost_text(status.spent_cost)}/{appetite.cost_text(appetite.cost)}"
+        if status.projected_cost is not None:
+            cost += f" (projected {appetite.cost_text(status.projected_cost)})"
+    log(f"  appetite: phases {phases} · agent-minutes {minutes}{cost} · {status.pending} phase(s) left")
 
 
 class NoAnswer(Exception):
@@ -2536,9 +2643,26 @@ def hammer_scope(input_file: Path, all_phases: list[Phase]) -> bool:
     return True
 
 
-def rebet(input_file: Path, appetite: Appetite) -> bool:
-    new_phases = _ask(f"  New phases appetite [{appetite.phases}]: ").strip()
-    new_minutes = _ask(f"  New agent-minutes appetite [{appetite.minutes}]: ").strip()
+def rebet(input_file: Path, appetite: Appetite, status: BudgetStatus | None = None) -> bool:
+    """Record a new appetite in the plan. Enter keeps a value as it is.
+
+    With a cost cap, only the limits the plan declares are asked (a plan capped
+    by cost alone is asked for the cost alone), and the cost prompt shows the
+    projection the cap is measured against.
+    """
+    only_declared = appetite.cost is not None
+    new_phases = new_minutes = new_cost = ""
+    if appetite.phases is not None or not only_declared:
+        new_phases = _ask(f"  New phases appetite [{appetite.phases}]: ").strip()
+    if appetite.minutes is not None or not only_declared:
+        new_minutes = _ask(f"  New agent-minutes appetite [{appetite.minutes}]: ").strip()
+    if appetite.cost is not None:
+        hint = ""
+        if status is not None:
+            hint = f"; spent {appetite.cost_text(status.spent_cost)}"
+            if status.projected_cost is not None:
+                hint += f", projected {appetite.cost_text(status.projected_cost)}"
+        new_cost = _ask(f"  New cost cap [{appetite.cost_text(appetite.cost)}{hint}]: ").strip()
     reason = _ask("  Reason (required — this is the bet you are re-making): ").strip()
     if not reason:
         warn("  a re-bet needs a reason; nothing changed")
@@ -2548,6 +2672,13 @@ def rebet(input_file: Path, appetite: Appetite) -> bool:
         parts.append(f"phases={int(new_phases)}")
     if new_minutes:
         parts.append(f"agent-minutes={float(new_minutes):g}")
+    if new_cost:
+        try:
+            value, unit = parse_cost(new_cost, appetite.cost_unit)
+        except ValueError as exc:
+            warn(f"  {exc}; nothing changed")
+            return False
+        parts.append(f"cost-usd={value:g}" if unit == "usd" else f"tokens={int(value)}")
     if not parts:
         warn("  no new value given; nothing changed")
         return False
@@ -2580,6 +2711,9 @@ def decide_budget(
         log("  stopping (no terminal to ask, or --on-budget stop). Decide, then re-run:")
         log(f"    hammer the scope — mark tasks '- [-]' in {input_file}")
         log('    re-bet          — add <!-- appetite-override: phases=N agent-minutes=M reason="..." -->')
+        if appetite.cost is not None:
+            log("                      (a cost cap: cost-usd=D or tokens=T in that line; --appetite-cost")
+            log("                      on the command line wins over the plan for one run)")
         log("    or leave it stopped (circuit breaker)")
         return "stop"
     try:
@@ -2587,7 +2721,7 @@ def decide_budget(
             choice = _ask("  [h]ammer scope · [r]e-bet · [s]top (circuit breaker)? ").strip().lower()[:1]
             if choice == "h" and hammer_scope(input_file, all_phases):
                 return "recheck"
-            if choice == "r" and rebet(input_file, appetite):
+            if choice == "r" and rebet(input_file, appetite, status):
                 return "recheck"
             if choice == "s":
                 return "stop"
@@ -3071,6 +3205,7 @@ def run_phase(
     dry_run: bool,
     use_git: bool,
     test_cmd: list[str] | None,
+    appetite: Appetite | None = None,
 ) -> bool:
     log_path = LOG_DIR / f"{phase.path.stem}.log"
     started = time.time()
@@ -3255,6 +3390,7 @@ def run_phase(
 
     if ok:
         success(f"{phase.title} — COMPLETE ({spent()})")
+        report_phase_cost(ENGINE_USAGE.since(usage_start), input_file, appetite)
         if dry_run:
             # A dry run implements nothing, so recording progress would make the
             # real run skip every phase — the opposite of what "dry" should mean.
@@ -3280,6 +3416,7 @@ def run_phase(
         if not dry_run:
             remember_failure(input_file, phase)
     fail(f"Log: {log_path}")
+    report_phase_cost(ENGINE_USAGE.since(usage_start), input_file, appetite)
     # A failed phase usually still leaves partial edits behind — say what they
     # were, since without git there is nothing else to tell you.
     if not dry_run:
@@ -3306,6 +3443,15 @@ def main() -> int:
     parser.add_argument("--appetite-phases", type=int, help="phase budget for this run (overrides the plan)")
     parser.add_argument(
         "--appetite-minutes", type=float, help="agent-minutes budget for this run (overrides the plan)"
+    )
+    parser.add_argument(
+        "--appetite-cost", metavar="CAP",
+        help="cost cap for this run (overrides the plan's cost-usd= / tokens=): e.g. 15 or $15 in dollars "
+             "at API prices, 20M or 800k tokens. Checked before each phase, with the projection; absent = no cap",
+    )
+    parser.add_argument(
+        "--appetite-cost-unit", choices=["usd", "tokens"],
+        help="unit of --appetite-cost: usd (default; a k/M suffix means tokens) or tokens (in + cache + out)",
     )
     parser.add_argument(
         "--on-budget", choices=["ask", "stop", "ignore"], default="ask",
@@ -3375,6 +3521,13 @@ def main() -> int:
     args = parser.parse_args()
     if args.summary is not None:
         return print_summary(args.summary or None)
+    if args.appetite_cost is not None:
+        try:
+            parse_cost(args.appetite_cost, args.appetite_cost_unit)
+        except ValueError as exc:
+            parser.error(f"--appetite-cost: {exc}")
+    elif args.appetite_cost_unit is not None:
+        parser.error("--appetite-cost-unit needs --appetite-cost")
 
     global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS, SCOPE_CHECK
     SCOPE_CHECK = args.scope_check or SCOPE_CHECK
@@ -3452,13 +3605,15 @@ def main() -> int:
     phases = all_phases
 
     sync_no_gos(input_file)
-    appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
+    appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes,
+                                     args.appetite_cost, args.appetite_cost_unit)
     if appetite.declared:
         print_budget_report(budget_status(input_file, all_phases, appetite), appetite)
     elif appetite.none:
         log("Appetite: none — no budget, as the plan chose; ralph runs without a limit.")
     else:
         log("No appetite declared — add <!-- appetite: phases=N agent-minutes=M --> to the plan")
+        log("(optionally cost-usd=D or tokens=T, or pass --appetite-cost, to cap the cost)")
         log("to have ralph stop and ask before the work outgrows its budget, or")
         log("<!-- appetite: none --> to record that this plan runs without one.")
 
@@ -3513,19 +3668,36 @@ def main() -> int:
             # A chosen solution added a task to the plan: re-split so the phase files
             # (same names) carry it into the next prompt.
             all_phases = split_phases(input_file, keep_logs=True)
-            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
+            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes,
+                                     args.appetite_cost, args.appetite_cost_unit)
         while appetite.declared:
             status = budget_status(input_file, all_phases, appetite)
             if not status.reasons:
                 return True
+            in_plan = read_appetite(input_file, None, None)
             decision = decide_budget(input_file, all_phases, appetite, status, args.on_budget)
             if decision == "continue":
                 return True
             if decision == "stop":
                 return False
             # 'recheck': the plan file changed (tasks cut or a re-bet) — re-split and re-read.
+            # A value just re-bet in the plan replaces the --appetite-* option for that
+            # limit for the rest of the run; otherwise the option would win again and the
+            # same question would come back.
+            rebet_now = read_appetite(input_file, None, None)
+            for changed, option, names in (
+                ((rebet_now.cost, rebet_now.cost_unit) != (in_plan.cost, in_plan.cost_unit),
+                 "--appetite-cost", ("appetite_cost", "appetite_cost_unit")),
+                (rebet_now.minutes != in_plan.minutes, "--appetite-minutes", ("appetite_minutes",)),
+                (rebet_now.phases != in_plan.phases, "--appetite-phases", ("appetite_phases",)),
+            ):
+                if changed and getattr(args, names[0]) is not None:
+                    for name in names:
+                        setattr(args, name, None)
+                    log(f"  the re-bet replaces {option} for the rest of this run")
             all_phases = split_phases(input_file, keep_logs=True)
-            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
+            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes,
+                                     args.appetite_cost, args.appetite_cost_unit)
         return True
 
     for i, phase in enumerate(phases, 1):
@@ -3543,7 +3715,7 @@ def main() -> int:
             continue
 
         if run_phase(
-            phase, i, len(phases), args.engine, input_file, args.dry_run, use_git, test_cmd
+            phase, i, len(phases), args.engine, input_file, args.dry_run, use_git, test_cmd, appetite
         ):
             completed.append(phase.title)
         else:
@@ -3561,7 +3733,8 @@ def main() -> int:
             budget_stopped = True
         elif discovered == "recheck":
             all_phases = split_phases(input_file, keep_logs=True)
-            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes)
+            appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes,
+                                     args.appetite_cost, args.appetite_cost_unit)
 
     total_duration = int(time.time() - start)
 
