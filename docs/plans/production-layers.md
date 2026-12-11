@@ -4,7 +4,7 @@ _Status: **implemented in 0.4.0** (2026-11-05) · `commands/init/{project-descri
 
 ## 1. Why
 
-*IA Generativa no Desenvolvimento de Software* (CEIA-UFG) contrasts what a prototype sees — **frontend and backend** — with what production demands: **12 layers**, where "the invisible stack" holds about 89% of the work (p. 9). Its next point (p. 10) is that productivity is a property of the whole cycle: every stage can be green — tests pass, review approves — and production still breaks, because **the scope that was evaluated was smaller than the system**.
+*IA Generativa no Desenvolvimento de Software* (CEIA-UFG) contrasts what a prototype sees — **frontend and backend** — with what production demands: **12 layers**, the lower ten of which it calls "the invisible stack" and names as where the 89% lives (p. 9): the 89% of a developer's time that is not spent writing code, which takes 11% (p. 8). Its next point (p. 10) is that productivity is a property of the whole cycle: every stage can be green — tests pass, review approves — and production still breaks, because **the scope that was evaluated was smaller than the system**.
 
 bc-harness today plans and verifies the prototype column very well, and leaves the invisible stack to chance:
 
