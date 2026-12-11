@@ -252,7 +252,8 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 00. **Try `--scope-check deny` on a real project** (released in 0.13.0, 2026-12-11): only the hook itself was checked live; a full ralph run with it has not been tried.
 0. **A new plugin version** (ask before committing or pushing): edit in `GitHub/bc-harness-py/`, bump both
    manifests, commit with the README's "New in" text as the message, tag `vX.Y.Z`, push `main` with
-   `--follow-tags`, then the user runs `claude plugin update bc-harness-py@beer-and-code` (not `marketplace update` +
+   `--follow-tags`, and push the tag itself (`git push origin vX.Y.Z`: the tags are lightweight, which
+   `--follow-tags` skips; seen on v0.13.0), then the user runs `claude plugin update bc-harness-py@beer-and-code` (not `marketplace update` +
    `install`: for this directory marketplace those don't create the new cache folder, §1). Keep caches and PDFs out of commits: `git add -A` picked up
    `scripts/__pycache__/ralph.cpython-312.pyc` in 0.11.0 (it stays in the `v0.11.0` tag); since `4ccb261` the
    `.gitignore` ignores `__pycache__/`, `*.pyc`, `.pytest_cache/` and `.ruff_cache/`. Check `git status` before committing.
