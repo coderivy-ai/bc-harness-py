@@ -149,6 +149,16 @@ phase cost and what the plan has cost so far, always in dollars and tokens:
     cost: this phase $2.87 · tokens 4.7M in (4.6M from cache) · 36k out
     cost: plan so far $9.65 · tokens 15.2M in (14.9M from cache) · 120k out · cap $15.00, $5.35 left
 
+New in 0.13.0. --scope-check deny (RALPH_SCOPE_CHECK=deny; off by default — warn, as before):
+the implementation sessions, fix cycles included, get a PreToolUse hook (passed with
+--settings .phases/protect-settings.json) that blocks Edit / Write / MultiEdit / NotebookEdit
+of a protected file the phase does not name — the same rule the scope check warns about. The
+agent gets the reason and goes on in the same session; after the phase ralph lists what was
+blocked. The hook is this script (`ralph.py --protect-hook RULES`), started without a shell,
+so Windows needs no Git Bash for it. Shell commands are not checked: the warning after the
+phase still catches a protected file written through Bash. The verifier and the [c]hoose
+sessions get no hook.
+
 Gates implemented here:
     0. the engine actually finished
     1. did the session write code? — recorded as a signal, never a verdict,
@@ -248,7 +258,7 @@ VERIFY_MODEL = os.environ.get("RALPH_VERIFY_MODEL", "").strip() or "sonnet"   # 
 MODEL = os.environ.get("RALPH_MODEL", "").strip()
 VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
-SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | off (--scope-check)
+SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | deny | off (--scope-check)
 BASELINE_MODE = os.environ.get("RALPH_BASELINE", "auto").strip() or "auto"   # auto | off (--baseline)
 # The tests that failed before this run, or None when unknown (no baseline): then any red suite
 # fails a phase, as before 0.11.0. An empty set means the suite was green.
@@ -834,15 +844,18 @@ def _project_path(path: Path) -> str:
         return path.as_posix()
 
 
+def names_path(path: str, areas: list[str]) -> bool:
+    """A protected path is allowed only when the phase names it: the file, or a folder holding it."""
+    return any(path == a or (a.endswith("/") and in_area(path, a)) for a in areas)
+
+
 def scope_findings(changed: set[str], areas: list[str], protected: list[str], plan: str) -> list[tuple[str, str]]:
     """(path, reason) for every changed file that is protected or outside the named areas."""
     findings = []
     for path in sorted(changed):
         if path == plan:
             continue   # the plan itself: ticking its boxes is part of the work
-        # A protected path is allowed only when the phase names it (the file, or a folder holding it).
-        named_protected = any(path == a or (a.endswith("/") and in_area(path, a)) for a in areas)
-        if is_protected(path, protected) and not named_protected:
+        if is_protected(path, protected) and not names_path(path, areas):
             findings.append((path, "protected"))
         elif areas and not any(in_area(path, a) for a in areas):
             findings.append((path, "outside the areas the phase names"))
@@ -901,7 +914,136 @@ def scope_prompt(phase: Phase, input_file: Path) -> str:
             "Do not change these unless this phase names them: "
             + ", ".join(f"`{p}`" for p in protected) + ".\n"
         )
+        if SCOPE_CHECK == "deny":
+            text += (
+                "Edits of them through Edit / Write are blocked in this session; if the work\n"
+                "really needs one, leave it as it is and say which change and why in your final reply.\n"
+            )
     return text
+
+
+# ---------------------------------------------------------------------------
+# Protected-path deny hook (0.13.0) — --scope-check deny. The scope check above
+# warns after a phase; with deny, edits of protected files are also blocked while
+# the implementation sessions run (fix cycles included). Each session gets
+# `--settings .phases/protect-settings.json`, which adds a PreToolUse hook on
+# Edit / Write / MultiEdit / NotebookEdit; the hook is this script, run as
+# `ralph.py --protect-hook .phases/protect-rules.json`, and it applies the same
+# rules as the warning: DEFAULT_PROTECTED plus the plan's `<!-- protected: -->`
+# lines, minus what the phase names, never the plan itself. Exit code 2 blocks
+# the call and hands the reason to the agent, which goes on in the same session.
+# Hooks run under --dangerously-skip-permissions too (checked with Claude Code
+# 2.1.337). A hook that fails to start or crashes lets the call through (Claude
+# Code's default onFailure): a broken hook must not block every edit of a phase. Limits: Bash / PowerShell commands are not checked (a shell redirect
+# can still write a protected file; the warning after the phase still lists it),
+# nor are the verifier (it cannot edit) and the [c]hoose sessions (they edit the
+# plan and the spec next to it, by design). Off by default: warn, as before.
+# ---------------------------------------------------------------------------
+
+PROTECT_RULES = PHASES_DIR / "protect-rules.json"
+PROTECT_SETTINGS = PHASES_DIR / "protect-settings.json"
+PROTECT_BLOCKS = PHASES_DIR / "protect-blocks.log"   # one `tool<TAB>path` line per blocked call
+PROTECT_TOOLS = "Edit|Write|MultiEdit|NotebookEdit"
+
+
+def _slashed(path: object) -> str:
+    return str(path).replace("\\", "/")
+
+
+def write_protect_files(phase: Phase, input_file: Path) -> None:
+    """The deny hook's rules for this phase, and the settings file that installs it."""
+    if SCOPE_CHECK != "deny":
+        return
+    PHASES_DIR.mkdir(exist_ok=True)
+    rules = {
+        "root": str(Path.cwd().resolve()),
+        "plan": _project_path(input_file),
+        "protected": read_protected(input_file),
+        "areas": phase_areas(phase.path.read_text(encoding="utf-8", errors="replace")),
+    }
+    PROTECT_RULES.write_text(json.dumps(rules, indent=1), encoding="utf-8")
+    # Exec form (`args` present): Claude Code starts this Python directly, with no shell, so
+    # the hook needs neither Git Bash on Windows nor any quoting. A shell-form hook fails to
+    # start on a Windows machine where Claude Code cannot find Git Bash (seen with 2.1.337).
+    settings = {"hooks": {"PreToolUse": [{"matcher": PROTECT_TOOLS, "hooks": [{
+        "type": "command",
+        "command": _slashed(sys.executable),
+        "args": [_slashed(Path(__file__).resolve()), "--protect-hook", _slashed(PROTECT_RULES.resolve())],
+        "timeout": 30,
+    }]}]}}
+    PROTECT_SETTINGS.write_text(json.dumps(settings, indent=1), encoding="utf-8")
+    PROTECT_BLOCKS.unlink(missing_ok=True)
+
+
+def protect_args() -> list[str]:
+    """--settings for an implementation session when --scope-check deny is on."""
+    if SCOPE_CHECK != "deny" or not PROTECT_SETTINGS.is_file():
+        return []
+    return ["--settings", str(PROTECT_SETTINGS.resolve())]
+
+
+def protect_hook(rules_path: str) -> int:
+    """The PreToolUse hook (`ralph.py --protect-hook RULES`): exit 2 blocks the call.
+
+    Reads the hook's JSON on stdin. A hook that cannot read its input allows the call
+    (exit 0, a note on stderr): the scope check after the phase still reports it.
+    """
+    try:
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+        rules = json.loads(Path(rules_path).read_text(encoding="utf-8"))
+        root = Path(rules["root"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"ralph protect hook: cannot read its input ({exc}); the call is allowed", file=sys.stderr)
+        return 0
+    tool_input = data.get("tool_input") or {}
+    target = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    if not target:
+        return 0
+    path = Path(target)
+    if not path.is_absolute():
+        path = Path(data.get("cwd") or root) / path
+    try:
+        rel = path.resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):
+        return 0   # outside the project: not the scope check's business
+    if rel == rules.get("plan") or not is_protected(rel, rules.get("protected") or []):
+        return 0
+    if names_path(rel, rules.get("areas") or []):
+        return 0
+    try:
+        with (root / PROTECT_BLOCKS).open("a", encoding="utf-8") as fh:
+            fh.write(f"{data.get('tool_name') or '?'}\t{rel}\n")
+    except OSError:
+        pass
+    print(
+        f"ralph: `{rel}` is a protected file (--scope-check deny) and this phase does not name it, "
+        "so the edit was blocked. Leave it as it is; if the work really needs it, say which change "
+        "and why in your final reply.",
+        file=sys.stderr,
+    )
+    return 2
+
+
+def report_protect_blocks(log_path: Path) -> None:
+    """After a phase: the edits the deny hook blocked, if any."""
+    if SCOPE_CHECK != "deny" or not PROTECT_BLOCKS.is_file():
+        return
+    lines = [ln.split("\t", 1) for ln in PROTECT_BLOCKS.read_text(encoding="utf-8").splitlines() if "\t" in ln]
+    PROTECT_BLOCKS.unlink(missing_ok=True)
+    if not lines:
+        return
+    counts: dict[str, int] = {}
+    for _tool, rel in lines:
+        counts[rel] = counts.get(rel, 0) + 1
+    warn(f"  scope check: blocked {len(lines)} edit(s) of protected files while the sessions ran:")
+    for rel, n in counts.items():
+        print(f"    {C.YELLOW}✋ {rel}{C.OFF}" + (f"  ({n} times)" if n > 1 else ""))
+    try:
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n[scope check] blocked {len(lines)} edit(s) of protected files:\n")
+            fh.writelines(f"  {rel} ({n})\n" for rel, n in counts.items())
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -1436,7 +1578,7 @@ def run_engine(
         cmd += verifier_args()
     else:
         cmd.insert(1, "--dangerously-skip-permissions")
-        cmd += session_model_args() + session_mcp_args()
+        cmd += session_model_args() + session_mcp_args() + protect_args()
 
     global ENGINE_SECONDS
     engine_started = time.time()
@@ -3222,6 +3364,8 @@ def run_phase(
 
     before = snapshot()
     prompt_path = build_prompt(phase, input_file)
+    if not dry_run:
+        write_protect_files(phase, input_file)
     tasks = task_titles(phase.path.read_text(encoding="utf-8", errors="replace"))
     ok = False
     gave_up_on_limit = False
@@ -3398,6 +3542,7 @@ def run_phase(
         after = snapshot()
         report_changes(before, after)
         scope_check(phase, input_file, changed_paths(before, after) - suite_paths, log_path)
+        report_protect_blocks(log_path)
         if use_git:
             git_commit(phase.title, changed_paths(before, after))
         mark_done(phase)
@@ -3423,6 +3568,7 @@ def run_phase(
         after = snapshot()
         report_changes(before, after)
         scope_check(phase, input_file, changed_paths(before, after) - suite_paths, log_path)
+        report_protect_blocks(log_path)
     return False
 
 
@@ -3487,9 +3633,11 @@ def main() -> int:
         "Read, Glob, Grep — it cannot change anything). Env: RALPH_VERIFY_ACCESS",
     )
     parser.add_argument(
-        "--scope-check", choices=["warn", "off"],
+        "--scope-check", choices=["warn", "deny", "off"],
         help="after each phase, warn about changed files that are protected or outside the "
-        "areas the phase names: warn (default) or off. Env: RALPH_SCOPE_CHECK",
+        "areas the phase names: warn (default), deny (also block Edit/Write of protected files "
+        "while the implementation sessions run, through a PreToolUse hook) or off. "
+        "Env: RALPH_SCOPE_CHECK",
     )
     parser.add_argument(
         "--strict-mcp", action="store_true",
@@ -3547,8 +3695,8 @@ def main() -> int:
     if missing:
         fail(f"--mcp-config: no such file: {', '.join(missing)}")
         return 1
-    if SCOPE_CHECK not in ("warn", "off"):
-        fail(f"Invalid RALPH_SCOPE_CHECK: '{SCOPE_CHECK}' — use warn or off.")
+    if SCOPE_CHECK not in ("warn", "deny", "off"):
+        fail(f"Invalid RALPH_SCOPE_CHECK: '{SCOPE_CHECK}' — use warn, deny or off.")
         return 1
     VERIFY_MODE = "off" if args.no_verify else (args.verify or VERIFY_MODE)
     VERIFY_MODEL = args.verify_model or VERIFY_MODEL
@@ -3576,6 +3724,9 @@ def main() -> int:
     use_git = preflight(args.engine, input_file, args.dry_run, args.no_git)
     log(f"Model: {MODEL or 'Claude Code default'} (implementation) · {VERIFY_MODEL} (gate 3 verifier)")
     log(describe_mcp())
+    if SCOPE_CHECK == "deny":
+        log("Scope check: deny — Edit/Write of protected files is blocked while implementation "
+            "sessions run (shell commands are not checked)")
 
     # Gate 2's command, resolved once for the whole run.
     if args.test_cmd:
@@ -3817,6 +3968,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # The deny hook's own entry point (0.13.0): Claude Code runs it before each Edit/Write.
+    if len(sys.argv) == 3 and sys.argv[1] == "--protect-hook":
+        sys.exit(protect_hook(sys.argv[2]))
     try:
         sys.exit(main())
     except KeyboardInterrupt:

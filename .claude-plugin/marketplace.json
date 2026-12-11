@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "Beer and Code harness (Python edition) marketplace — commands, scripts, and hooks for building robust, tested, real-world-proven projects.",
-    "version": "0.12.0"
+    "version": "0.13.0"
   },
   "plugins": [
     {

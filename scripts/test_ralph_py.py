@@ -64,7 +64,28 @@ if call.get("sleep"):
     (state / "sleeping").write_text(str(os.getpid()))
     time.sleep(call["sleep"])
     (state / "woke").write_text("the engine was not killed")
+def pre_tool_use(tool, path):
+    """Like Claude Code: run each PreToolUse hook of a --settings file; False = blocked (exit 2)."""
+    if "--settings" not in sys.argv:
+        return True
+    import subprocess
+    settings = json.loads(Path(sys.argv[sys.argv.index("--settings") + 1]).read_text(encoding="utf-8"))
+    for entry in settings.get("hooks", {}).get("PreToolUse", []):
+        if not re.fullmatch(entry.get("matcher") or ".*", tool):
+            continue
+        for hook in entry["hooks"]:
+            data = {"tool_name": tool, "tool_input": {"file_path": os.path.abspath(path), "content": "x"},
+                    "cwd": os.getcwd(), "permission_mode": "bypassPermissions"}
+            proc = subprocess.run([hook["command"], *hook.get("args", [])], input=json.dumps(data),
+                                  capture_output=True, text=True)
+            if proc.returncode == 2:
+                with (state / "blocked.txt").open("a", encoding="utf-8") as fh:
+                    fh.write(f"{path}\t{proc.stderr.strip()}\n")
+                return False
+    return True
 for path, content in (call.get("write") or {}).items():
+    if not pre_tool_use("Write", path):
+        continue
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(content, encoding="utf-8")
 def emit(event):
@@ -1228,6 +1249,134 @@ class ScopeCheck(RalphCase):
         self.assertEqual(proc.returncode, 0, self.show(proc))
         self.assertNotIn("scope check", proc.stdout, self.show(proc))
         self.assertNotIn("## Scope", self.prompt(1))
+
+
+class ScopeDeny(RalphCase):
+    """0.13.0: --scope-check deny also blocks Edit/Write of protected files during the sessions."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+
+    def impl_args(self, n: int = 1) -> list[str]:
+        return json.loads((self.state / f"impl-args-{n}.json").read_text())
+
+    def blocked(self) -> list[str]:
+        f = self.state / "blocked.txt"
+        return [ln.split("\t", 1)[0] for ln in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+    def run_deny(self, writes: dict, *extra: str, plan_text: str | None = None, plan_rel: str = "PLAN.md",
+                 env_extra: dict | None = None) -> subprocess.CompletedProcess:
+        self.write(plan_rel, plan_text or self.PLAN)
+        self.need("a.txt")
+        return self.run_ralph(plan_rel, [{"write": writes}], *extra, env_extra=env_extra)
+
+    def test_off_by_default(self) -> None:
+        proc = self.run_deny({"a.txt": "a", ".env": "S=1"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertNotIn("--settings", self.impl_args())
+        self.assertTrue((self.proj / ".env").exists())
+        self.assertIn("! .env  (protected)", proc.stdout, self.show(proc))
+        self.assertNotIn("Scope check: deny", proc.stdout)
+        self.assertNotIn("blocked in this session", self.prompt(1))
+        self.assertFalse((self.proj / ".phases" / "protect-settings.json").exists())
+
+    def test_deny_blocks_protected_writes_and_lets_the_rest_through(self) -> None:
+        proc = self.run_deny({"a.txt": "a", ".env": "S=1", ".env.example": "S=", "CLAUDE.md": "x",
+                              "src/app.py": "y"}, "--scope-check", "deny")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("COMPLETE", proc.stdout, self.show(proc))
+        self.assertIn("--settings", self.impl_args())
+        self.assertEqual(sorted(self.blocked()), [".env", "CLAUDE.md"])
+        self.assertFalse((self.proj / ".env").exists())
+        self.assertFalse((self.proj / "CLAUDE.md").exists())
+        for rel in ("a.txt", ".env.example", "src/app.py"):
+            self.assertTrue((self.proj / rel).exists(), rel)
+        self.assertIn("Scope check: deny", proc.stdout, self.show(proc))
+        self.assertIn("blocked 2 edit(s) of protected files", proc.stdout, self.show(proc))
+        self.assertIn("✋ .env", proc.stdout, self.show(proc))
+        self.assertIn("blocked in this session", self.prompt(1))
+        log = (self.proj / ".phases" / "logs" / "phase-01-setup.log").read_text(encoding="utf-8")
+        self.assertIn("[scope check] blocked 2 edit(s)", log)
+        reason = (self.state / "blocked.txt").read_text(encoding="utf-8")
+        self.assertIn("this phase does not name it", reason)
+
+    def test_a_phase_that_names_a_protected_path_may_write_it(self) -> None:
+        text = plan("## Phase 1: Agents\n\n- [ ] T01 — Add the agent and `a.txt`\n"
+                    "  - **Files**: `.claude/agents/`, `a.txt`\n")
+        proc = self.run_deny({"a.txt": "a", ".claude/agents/runner.md": "x", ".claude/settings.json": "{}"},
+                             "--scope-check", "deny", plan_text=text)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertTrue((self.proj / ".claude/agents/runner.md").exists())
+        self.assertEqual(self.blocked(), [".claude/settings.json"])
+
+    def test_the_plan_may_be_written_but_the_spec_next_to_it_may_not(self) -> None:
+        rel = ".spec/features/x/PHASES.md"
+        proc = self.run_deny({"a.txt": "a", rel: self.PLAN.replace("- [ ]", "- [x]"),
+                              ".spec/features/x/SPEC.md": "changed"},
+                             "--scope-check", "deny", plan_rel=rel)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.blocked(), [".spec/features/x/SPEC.md"])
+
+    def test_env_turns_it_on_and_the_verifier_gets_no_hook(self) -> None:
+        proc = self.run_deny({"a.txt": "a", "AGENTS.md": "x"}, "--verify", "always",
+                             env_extra={"RALPH_SCOPE_CHECK": "deny"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.blocked(), ["AGENTS.md"])
+        verify = json.loads((self.state / "verify-args-1.json").read_text())
+        self.assertNotIn("--settings", verify)
+
+    def test_an_invalid_value_stops_before_any_session(self) -> None:
+        proc = self.run_deny({"a.txt": "a"}, env_extra={"RALPH_SCOPE_CHECK": "block"})
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertIn("use warn, deny or off", proc.stdout + proc.stderr)
+        self.assertEqual(self.calls_made(), 0)
+
+
+class ProtectHook(unittest.TestCase):
+    """0.13.0: `ralph.py --protect-hook RULES`, the PreToolUse hook itself."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ralph-hook-"))
+        self.root = self.tmp / "proj"
+        (self.root / ".phases").mkdir(parents=True)   # ralph writes the rules there before any session
+        self.rules = self.tmp / "rules.json"
+        self.rules.write_text(json.dumps({"root": str(self.root), "plan": "PLAN.md",
+                                          "protected": [".env", ".env.*", "CLAUDE.md", "db/"],
+                                          "areas": ["db/migrations/"]}), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def hook(self, payload: object, rules: Path | None = None) -> subprocess.CompletedProcess:
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        return subprocess.run([sys.executable, str(RALPH), "--protect-hook", str(rules or self.rules)],
+                              input=text, capture_output=True, text=True, encoding="utf-8", timeout=60)
+
+    def call(self, path: str, tool: str = "Write", key: str = "file_path") -> subprocess.CompletedProcess:
+        return self.hook({"tool_name": tool, "tool_input": {key: path}, "cwd": str(self.root)})
+
+    def test_blocks_a_protected_file_by_absolute_or_relative_path(self) -> None:
+        for path in (str(self.root / ".env"), ".env", str(self.root / "sub" / ".env.local")):
+            proc = self.call(path)
+            self.assertEqual(proc.returncode, 2, path)
+            self.assertIn("protected file", proc.stderr)
+        blocks = (self.root / ".phases" / "protect-blocks.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(blocks, ["Write\t.env", "Write\t.env", "Write\tsub/.env.local"])
+
+    def test_allows_templates_the_plan_named_areas_and_ordinary_files(self) -> None:
+        for path in (".env.example", "PLAN.md", "db/migrations/001.sql", "src/app.py"):
+            self.assertEqual(self.call(path).returncode, 0, path)
+        self.assertEqual(self.call("db/seed.sql", tool="Edit").returncode, 2)
+        self.assertEqual(self.call("CLAUDE.md", tool="NotebookEdit", key="notebook_path").returncode, 2)
+
+    def test_allows_paths_outside_the_project_and_calls_without_a_path(self) -> None:
+        self.assertEqual(self.call(str(self.tmp / ".env")).returncode, 0)
+        self.assertEqual(self.hook({"tool_name": "Write", "tool_input": {}}).returncode, 0)
+
+    def test_a_hook_that_cannot_read_its_input_lets_the_call_through(self) -> None:
+        proc = self.hook("not json")
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("the call is allowed", proc.stderr)
+        self.assertEqual(self.hook({"tool_name": "Write"}, rules=self.tmp / "missing.json").returncode, 0)
 
 
 class StrictMcp(RalphCase):

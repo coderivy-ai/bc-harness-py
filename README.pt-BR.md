@@ -558,6 +558,13 @@ Novo na 0.12.0 — teto de custo. O appetite pode limitar quanto um plano custa,
 [22:47:25]   cost: plan so far $9.65 · tokens 15.2M in (14.9M from cache) · 120k out · cap $15.00, $5.35 left
 ```
 
+Novo na 0.13.0 — `--scope-check deny`. O scope check (0.7.6) avisa depois de uma fase; com `--scope-check deny` (ou `RALPH_SCOPE_CHECK=deny`) o ralph também **bloqueia** as edições do agente em arquivos protegidos enquanto a fase roda. Desligado por padrão: `warn`, como antes.
+
+- **O que é bloqueado:** Edit, Write, MultiEdit e NotebookEdit de um arquivo protegido que a fase não nomeia — a mesma lista do aviso: `.env`, `.env.*` (modelos como `.env.example` são exceção), `.claude/`, `.spec/` (exceto o próprio plano), `CLAUDE.md`, `AGENTS.md`, mais as linhas `<!-- protected: ... -->` do plano. Uma fase que nomeia o caminho nas linhas Arquivos / Áreas pode alterá-lo.
+- **Como:** cada sessão de implementação, ciclos de correção incluídos, começa com `--settings .phases/protect-settings.json`, um hook PreToolUse que roda `ralph.py --protect-hook`. O Claude Code o inicia diretamente, sem shell, então no Windows não precisa de Git Bash. Hooks rodam também com `--dangerously-skip-permissions`.
+- **O que o agente vê:** o motivo (`.env` is a protected file … so the edit was blocked); ele continua na mesma sessão. Depois da fase o ralph lista o que bloqueou (`scope check: blocked 2 edit(s) of protected files`), também no log da fase.
+- **Fora do alcance:** comandos de shell — um redirecionamento no `Bash` ainda pode escrever um arquivo protegido, e o aviso depois da fase continua listando. O verificador (não edita) e as sessões `[c]hoose` (editam o plano e sua spec, por desenho) não recebem o hook. Para limites que o agente não consegue contornar, rode o ralph num sandbox ou contêiner.
+
 O verificador recebe o resultado do gate 2, já que não roda a suíte; um verificador que falha ou não dá vereditos é repetido uma vez antes de reprovar o gate; o tempo dele conta no apetite. Logs: `.phases/logs/<fase>.verify-<n>.log`.
 
 ## Apetite — um orçamento opcional (`scripts/ralph.py`)

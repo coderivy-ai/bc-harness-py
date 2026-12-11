@@ -587,6 +587,13 @@ New in 0.12.0 — cost cap. The appetite can cap what a plan costs, in dollars o
 [22:47:25]   cost: plan so far $9.65 · tokens 15.2M in (14.9M from cache) · 120k out · cap $15.00, $5.35 left
 ```
 
+New in 0.13.0 — `--scope-check deny`. The scope check (0.7.6) warns after a phase; with `--scope-check deny` (or `RALPH_SCOPE_CHECK=deny`) ralph also **blocks** the agent's edits of protected files while the phase runs. Off by default: `warn`, as before.
+
+- **What is blocked:** Edit, Write, MultiEdit and NotebookEdit of a protected file the phase does not name — the same list the warning uses: `.env`, `.env.*` (templates such as `.env.example` excepted), `.claude/`, `.spec/` (the plan itself excepted), `CLAUDE.md`, `AGENTS.md`, plus the plan's `<!-- protected: ... -->` lines. A phase that names the path on its Files / Areas lines may change it.
+- **How:** each implementation session, fix cycles included, starts with `--settings .phases/protect-settings.json`, a PreToolUse hook that runs `ralph.py --protect-hook`. Claude Code starts it directly, without a shell, so Windows needs no Git Bash for it. Hooks run under `--dangerously-skip-permissions` too.
+- **What the agent sees:** the reason (`.env` is a protected file … so the edit was blocked); it goes on in the same session. After the phase ralph lists what it blocked (`scope check: blocked 2 edit(s) of protected files`), also in the phase log.
+- **Not covered:** shell commands — a `Bash` redirect can still write a protected file, and the warning after the phase still lists it. The verifier (it cannot edit) and the `[c]hoose` sessions (they edit the plan and its spec by design) get no hook. For limits the agent cannot get around, run ralph in a sandbox or container.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)
