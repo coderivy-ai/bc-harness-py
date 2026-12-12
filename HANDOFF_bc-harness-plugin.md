@@ -215,8 +215,8 @@ The harness runs in the Claude Code CLI. One Claude Desktop session stays open o
 | `bc-harness-Workshop - 2026-11-30.pptx`, `… - Copy.pptx` | the user's own copies; leave them alone |
 | `workshop-tutorial-build/build.py` (+ `build.before-*.py`; `deck.before-0.12.0.js`; not in any git repo) | guide text (tutlib helpers: H1/H2/P/TABLE/TIP/RULE/WARN/CODE) |
 | `workshop-tutorial-build/deck.js` | pptxgenjs source of the deck (has the two-window, architecture and the two harness-vs-chat slides). Matches the deck's content, not its restyled look: a rebuild from it would lose the template |
-| `office-templates-build/` (not in any git repo) | builds the Office templates (`make_dotx.py`, `make_potx.ps1`), restyles the tutorial-family .docx (`restyle_docx.py`), draws the brand figures (`brand_figures.py` into `figures/`); README has every command |
-| `OneDrive/Documents/Modelos Personalizados do Office/` | the templates `Coder Ivy - Documento técnico.dotx` and `Coder Ivy - Apresentação.potx`, and `Fontes Coder Ivy/` (Red Hat Display/Text/Mono, Outfit, OFL) |
+| `office-templates-build/` (not in any git repo) | builds the Office templates (`make_dotx.py`, `make_potx.ps1`), restyles the tutorial-family .docx (`restyle_docx.py`), draws the brand figures (`brand_figures.py` into `figures/`), installs and checks the fonts (`install-fonts.ps1`, `check-fonts.ps1`); README has every command |
+| `OneDrive/Documents/Modelos Personalizados do Office/` | the templates `Coder Ivy - Documento técnico.dotx` and `Coder Ivy - Apresentação.potx`, and `Fontes Coder Ivy/` (Red Hat Display/Text/Mono, Outfit, OFL; installed) |
 | `workshop-tutorial-build/figures.py` | `tracks()`, `architecture()`, `frame()`; also copies stages/gates from `../meta-harness-tutorial-build/fig/` |
 | `workshop-tutorial-build/figures_brand.py` | brand-palette versions: `fig/brand-{stages,gates,tracks,architecture}.png` |
 | `workshop-tutorial-build/retheme_brand.py`, `recolor_company.py` | post-theme fix-ups; figures are now found **by alt text**, not slide number |
@@ -255,7 +255,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## 5. Open items / next steps
 
-000. **Pending on the user (2026-12-11):** review draft 1 of the life-cycle document (`harness_studies/08_bc-harness-sdlc/document/`, also `docs/bc-harness-life-cycle.pdf`; that track's progress is in `harness_studies/00_progress.md`); install the Red Hat/Outfit fonts (command in `office-templates-build/README.md`).
+000. **Pending on the user (2026-12-11):** review draft 1 of the life-cycle document (`harness_studies/08_bc-harness-sdlc/document/`, also `docs/bc-harness-life-cycle.pdf`; that track's progress is in `harness_studies/00_progress.md`). (The Red Hat/Outfit fonts were installed on 2026-12-11.) Not yet looked at with the real fonts: the restyled deck's titles on slides 18–24, which looked cramped in the fallback font.
 00. **Try `--scope-check deny` on a real project** (released in 0.13.0, 2026-12-11): only the hook itself was checked live; a full ralph run with it has not been tried.
 0. **A new plugin version** (ask before committing or pushing): edit in `GitHub/bc-harness-py/`, bump both
    manifests, commit with the README's "New in" text as the message, tag `vX.Y.Z`, push `main` with
@@ -310,7 +310,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
   - Use Word or PowerPoint COM for the TOC update, PDF export and slide PNGs (`Slides.Item(n).Export(path,"PNG",1600,900)`).
   - Refresh a table of contents **twice**: one update left "Error! Bookmark not defined" on the guide's first three entries.
   - PowerPoint automation often leaves a POWERPNT process (and once an error popup) after `Quit()`: record the PIDs before, stop only the new ones after. PowerShell 5.1 scripts with accents must be saved as UTF-8 with BOM.
-  - The Red Hat and Outfit fonts are not installed on this machine (as of 2026-12-11): Word/PowerPoint renders show fallback fonts and some deck titles look cramped; the PDFs from the HTML skills embed the fonts and are exact.
+  - The Red Hat and Outfit fonts are installed for this Windows user since 2026-12-11, by `office-templates-build/install-fonts.ps1` run in the user's own terminal (the Terminal panel's `run_in_terminal`), not from the app's shell: the app's AppData and HKCU writes stay private to it, so Office would not see fonts installed there. `check-fonts.ps1` lists what Windows sees. Earlier Word/PowerPoint renders in this handoff used fallback fonts.
   - Word COM can hang on `SaveAs2` / `ExportAsFixedFormat` (2026-12-11: every try on the tutorial, even the unchanged original, with `/a`, in or out of the sandbox; the Acrobat add-in was loaded). Open + TOC update + `Save()` + `ComputeStatistics` still worked, and an hour later the guide's PDF export worked. Run Office COM in `Start-Job` with `Wait-Job -Timeout` and stop only the WINWORD processes that job started.
   - The deck's slide file names don't follow the show order: map them through `presentation.xml` `sldIdLst` before exporting by position (slide14.xml is slide 18).
   - `pdftotext` and `pdftoppm` work from Git Bash; the "No display font for Symbol" warnings are harmless.
