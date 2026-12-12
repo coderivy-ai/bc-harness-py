@@ -255,7 +255,7 @@ Against the article's 8 components, the gaps found were, in order: (1) cost/toke
 
 ## 5. Open items / next steps
 
-000. **Pending on the user (2026-12-11):** review draft 1 of the life-cycle document (`harness_studies/08_bc-harness-sdlc/document/`, also `docs/bc-harness-life-cycle.pdf`; that track's progress is in `harness_studies/00_progress.md`). (The Red Hat/Outfit fonts were installed on 2026-12-11.) Not yet looked at with the real fonts: the restyled deck's titles on slides 18–24, which looked cramped in the fallback font.
+000. **Pending on the user (2026-12-11):** review draft 1 of the life-cycle document (`harness_studies/08_bc-harness-sdlc/document/`, also `docs/bc-harness-life-cycle.pdf`; that track's progress is in `harness_studies/00_progress.md`). (The Red Hat/Outfit fonts were installed on 2026-12-11.) The deck was checked with the real fonts the same day: titles fit (the cramping was the fallback font); slide 21's title box was widened to one line; the arrows on slides 12, 16, 24 and 28 (not in Red Hat) became words, as the skill asks; the four check-mark icons on slide 12 use Segoe UI Symbol. `deck.js` has the same wording; backups `.before-fontfix`.
 00. **Try `--scope-check deny` on a real project** (released in 0.13.0, 2026-12-11): only the hook itself was checked live; a full ralph run with it has not been tried.
 0. **A new plugin version** (ask before committing or pushing): edit in `GitHub/bc-harness-py/`, bump both
    manifests, commit with the README's "New in" text as the message, tag `vX.Y.Z`, push `main` with
