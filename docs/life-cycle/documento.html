@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The bc-harness life cycle and its engineering basis · bc-harness-py</title>
+<link rel="stylesheet" href="documento.css">
+</head>
+<body data-produto="bc-harness-py" data-data="11 December 2026">
+<article class="documento">
+  <p class="categoria">Design rationale</p>
+  <h1 class="titulo">The bc-harness life cycle and its engineering basis</h1>
+  <p>bc-harness-py is a Claude Code plugin that takes a project from an idea to tested code in specified, gated phases. This document describes the life cycle it imposes, the software engineering concepts each of its mechanisms applies, and where each idea came from, version by version, from 0.3.6 to 0.13.0.</p>
+
+  <h2 id="why">Why a process around the agent</h2>
+  <p>A coding agent writes code fast, but writing code is a small part of building software. The strategic report of CEIA-UFG on generative AI in software development finds that coding takes 11% of a developer's time; the rest goes to governance, requirements, tests, deploy and infrastructure (Moraes et al., 2026, p. 8).</p>
+  <p>The same report contrasts what a prototype needs, a frontend and a backend, with the twelve layers production demands, and places the other 89% in the lower ten, which it calls the invisible stack (<a href="#figura-1">Figure 1</a>). An agent that only answers the prompt it is given covers the layers someone thought to ask about.</p>
+  <figure class="figura" id="figura-1">
+    <img src="assets/figura-3.png" alt="Two columns: the two layers a prototype sees, and the twelve production layers, with the lower ten marked as the invisible stack">
+    <figcaption class="legenda"><b>Figure 1 ·</b> The invisible stack, after Moraes et al. (2026, p. 9). The harness decides every layer in /init, plans the ones kept in, and checks them with its gates.</figcaption>
+  </figure>
+  <p>The practitioner literature calls the layer around the model a harness: the runtime that turns one model call into a multi-step, tool-using loop, with its context, tools, environment, state and observability (Nova, 2026; Gupta, 2026). Böckeler (2026b) sorts its controls into guides, which steer the agent before it acts, and sensors, which check its output after.</p>
+  <p>bc-harness is a harness of that kind, plus a process around it: what to specify before code, how to split the work, how each step is checked, and where a person decides. We call this process the bc-harness life cycle. It is the subject of this document.</p>
+  <p>The claims here are of one kind. We show that each mechanism applies an established principle, and where the literature qualifies or contradicts it. We do not claim that the process improves outcomes: nothing has measured that yet, and most claims about harnesses so far are vendor self-reports (Böckeler, 2026a).</p>
+  <p>We keep two kinds of citation apart throughout:</p>
+  <ul class="pontos">
+    <li><strong>Origin</strong> is where we took an idea from: the Beer and Code harness, Shape Up, the CEIA report, the articles of Nova and Gupta, or what our own runs showed.</li>
+    <li><strong>Support</strong> is literature that explains or backs the idea, whether or not we knew it at the time. Wirth, Parnas, Saltzer and Schroeder are support, never origin.</li>
+  </ul>
+
+  <h2 id="origins">Where the harness came from</h2>
+  <p>The harness began as the Beer and Code harness, a Claude Code plugin for Laravel projects, MIT-licensed, first committed in July 2026 and at version 0.2.0 in August (Beer and Code, 2026). Its commands and gates are the skeleton of everything that follows:</p>
+  <ul class="pontos">
+    <li><strong>The /init chain</strong> interviews the developer and writes a project description, user stories, a database schema and a phase plan under <code>.spec/init/</code>.</li>
+    <li><strong>/plan</strong> turns one feature into a specification, a plan and a phase file, and never writes application code.</li>
+    <li><strong>ralph.sh</strong> runs the phase file one phase at a time, each in a fresh agent session, with four gates and one commit per phase.</li>
+    <li><strong>/ai-context</strong> regenerates the agent context files (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/</code>) from the code as it is.</li>
+  </ul>
+  <p>The name of the runner comes from the Ralph loop of Huntley (2025): one fixed prompt, one task per iteration, the state kept on disk, and failures fixed by tuning the prompt, the specs and the tests. The Beer and Code repository cites no source for the name or for its gates. Linking them to Huntley, and to the literature in the sections below, is our reading.</p>
+  <p>bc-harness-py is the Python edition. It kept the method, the four gates, the <code>.spec/</code> chain and the agents, which were already independent of the stack. It swapped the Laravel parts for Python ones: a guard against the global interpreter instead of a guard against running outside Sail, and pytest in the gate 2 test command.</p>
+  <p>It also added two things. The first is <code>/prepare</code>, the meta-harness, which audits a repository and builds the per-project half of the harness before any phase runs. The second is <code>ralph.py</code>, a runner that needs no git and runs natively on Windows; it started as a small teaching loop and is now the runner <code>/prepare</code> points to.</p>
+  <p>Since then the harness has changed in five waves (<a href="#tabela-1">Table 1</a>). Each change has one of four origins: an external source, a design decision of the author, a real run that went wrong, or a behaviour of the PHP original that was lost in the port and had to be restored.</p>
+  <div class="tabela-bloco" id="tabela-1">
+    <p class="legenda"><b>Table 1 ·</b> The five waves of change, 0.3.0 to 0.13.0, and what triggered each</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 24%">Wave</th><th style="width: 15%">Versions</th><th style="width: 30%">What changed</th><th>Where the ideas came from</th></tr></thead>
+      <tbody>
+        <tr><td>Port and meta-harness</td><td>0.3.0 to 0.3.6</td><td>The Python edition; /prepare and its 15 checks</td><td>Beer and Code; runs of /prepare and /ai-context on data-engine, a Python ETL service</td></tr>
+        <tr><td>Budget and production layers</td><td>0.3.7, 0.4.0</td><td>The appetite; the 12 production layers in the /init chain</td><td>Shape Up (Singer, 2019); the CEIA report (Moraes et al., 2026), with evidence from an earlier project build, College Harness</td></tr>
+        <tr><td>ralph.py grows up</td><td>0.5.0 to 0.7.4</td><td>Live progress, [c]hoose, gate 3, robustness fixes</td><td>Behaviour of ralph.sh restored in the port; real runs; [c]hoose and the rename to bc-harness-py are the author's own ideas</td></tr>
+        <tr><td>Gap analyses</td><td>0.7.5 to 0.8.0; 0.12.0, 0.13.0</td><td>Cost reports, scope check, MCP limits, model choice, session summaries; cost cap; deny hook</td><td>Nova (2026), checked on 8 December 2026; Gupta (2026), checked on 11 December 2026</td></tr>
+        <tr><td>Fixes from field runs</td><td>0.9.0 to 0.11.2</td><td>Named tests, layers per feature, a ralph command that exists, the gate 2 baseline</td><td>Real runs, mostly on search_project, a product search service built phase by phase</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Two things stand out. Most changes came from running the harness, not from reading about harnesses: of the 29 entries in the version history, external sources explain eleven. And the external sources were used as checklists against a working harness, not as blueprints; each gap analysis produced a short list, and the author chose which items to build and with which defaults. The <a href="#appendix">appendix</a> has the version-by-version record.</p>
+
+  <h2 id="model">The life cycle as a model</h2>
+  <p>The life cycle has six stages (<a href="#figura-2">Figure 2</a>). The harness writes and checks; the developer decides, reviews and verifies. A gap found while building goes back to the specification and returns as a new phase, never as an unplanned edit.</p>
+  <figure class="figura" id="figura-2">
+    <img src="assets/figura-1.png" alt="Six stages in a row: specify, prepare, build, integrate, document, evolve, each with the developer's part below it">
+    <figcaption class="legenda"><b>Figure 2 ·</b> The six stages of the bc-harness life cycle. The harness writes and checks (blue); the developer decides, reviews and verifies (navy).</figcaption>
+  </figure>
+  <p>Each stage leaves files behind, and those files are the only memory the next stage has (<a href="#tabela-2">Table 2</a>). No session depends on what an earlier session remembers.</p>
+  <div class="tabela-bloco" id="tabela-2">
+    <p class="legenda"><b>Table 2 ·</b> What each stage reads and writes, who decides, and what evidence remains</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 18%">Stage</th><th style="width: 32%">Main artifacts</th><th style="width: 24%">The developer</th><th>Evidence left</th></tr></thead>
+      <tbody>
+        <tr><td>Specify</td><td><code>.spec/init/*</code>, or <code>SPEC.md</code>, <code>PLAN.md</code>, <code>PHASES.md</code> for a feature</td><td>Answers, approves the spec, resolves ambiguities, sets the appetite</td><td>Input stamps (sha256) that mark stale documents; a versioned spec</td></tr>
+        <tr><td>Prepare</td><td>Environment, test-runner, format hook, conventions block</td><td>Approves each group of fixes</td><td>A readiness verdict and a dry run of the plan</td></tr>
+        <tr><td>Build</td><td>The code, one phase per run of ralph</td><td>Reviews each phase; decides at every budget stop</td><td>Gate verdicts, phase logs, session transcripts, cost, one commit per phase</td></tr>
+        <tr><td>Integrate</td><td>The whole system, running together</td><td>Walks the main flow of each role in a browser</td><td>The final system-verification phase of the plan</td></tr>
+        <tr><td>Document</td><td><code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/*</code></td><td>Adopts or rejects hand edits; commits</td><td>Ownership stamps on generated files</td></tr>
+        <tr><td>Evolve</td><td>A new feature through /plan</td><td>Describes the change</td><td>A new spec and phase file</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The commands run inside Claude Code; ralph runs in its own terminal, outside it, and starts one Claude Code session per phase (<a href="#figura-3">Figure 3</a>). This split is itself a design choice: the loop that judges the agent is not an agent.</p>
+  <figure class="figura" id="figura-3">
+    <img src="assets/figura-2.png" alt="The plugin's commands and subagents inside Claude Code, ralph.py in a terminal, and the project files each one writes">
+    <figcaption class="legenda"><b>Figure 3 ·</b> How the harness is built: commands and subagents in Claude Code, ralph.py in a terminal, and the project files each writes and reads.</figcaption>
+  </figure>
+
+  <h2 id="specification">Specification: requirements before code</h2>
+  <p>The first stage produces requirements a machine can check. For a new project the /init chain refines its documents in order, from the problem to the plan: description, user stories, database schema in DBML, and a numbered phase plan. Each document stamps the inputs it was made from, so a changed description marks everything downstream as stale.</p>
+  <p>For a feature, /plan writes a specification whose requirements follow a fixed syntax, which the plugin calls GEARS: event-driven, state-driven, conditional, unwanted and optional requirements, each with an id. The patterns are those of EARS, the Easy Approach to Requirements Syntax (Mavin et al., 2009). The plugin inherited the label from Beer and Code. The only description of GEARS we found is a practitioner page that presents it as a generalization of EARS for AI-ready specifications (SubLang, n.d.); it has no peer-reviewed source.</p>
+  <p>Three more rules make the specification checkable. Acceptance criteria are binary. The specification separates a RIGID part, what must hold, from a FLEXIBLE part, suggestions about how. And any name that looks like code must be found in the repository or be marked as needing clarification.</p>
+  <p>The RIGID and FLEXIBLE split applies an old principle: decide what before how, and defer decisions about representation as long as possible (Wirth, 1971). The checks on names guard against a failure the review literature calls silent drift between specification and code.</p>
+  <p>A clarifier agent then reads the specification adversarially and returns prioritized questions; the developer answers, and the specification is updated in place and versioned. This is requirements validation with a human as the oracle: binary criteria make a specification checkable, but no algorithm can show that it matches what the developer meant (Lahiri, 2024).</p>
+  <p>The production layers enter here as non-functional requirements. The /init chain records, for every one of the twelve layers, a decision: in, with a target; deferred, with the event that will bring it back; or not applicable, with a reason. Security can never be not applicable. Each layer kept in must reach at least one story and one task, and the plan ends with a system-verification phase.</p>
+  <p>Since 0.10.0, /plan does the same for each feature, so a feature planned later cannot add, for example, a public endpoint with nobody deciding its rate limiting. The plugin calls the record an Operational Profile. In reliability engineering the same term means something else, the distribution of how often each operation is used (Musa, 1993); the document set should rename it or say so.</p>
+  <p>The literature qualifies this stage in three ways:</p>
+  <ul class="pontos">
+    <li><strong>The clarifier runs once per feature.</strong> The evidence favours checks per unit of work, before it is built: a separate detector of underspecification, run on each task, closes most of the gap (Edwards &amp; Schuster, 2026).</li>
+    <li><strong>Prose questions are the weaker channel.</strong> People who asked for example test cases communicated tasks better than people who asked free-form questions (Pickering et al., 2025). The clarifier asks prose questions.</li>
+    <li><strong>Agents cannot tell when a task is underspecified</strong>, and they do much better when they can ask (Vijayvargiya et al., 2026). The harness answers this by clarifying before the build, not during it; we return to this trade below.</li>
+  </ul>
+
+  <h2 id="decomposition">Decomposition and planning</h2>
+  <p>The phase plan splits the work into numbered phases, each with tasks, acceptance criteria, the tests it must add, and the files it is expected to touch. This is stepwise refinement in the sense of Wirth (1971): a sequence of explicit design decisions, each one taken at the level where it belongs.</p>
+  <p>The order of the phases follows iterative and incremental development (Larman &amp; Basili, 2003): an operations foundation first, then the features, then production readiness, then system verification. Each completed phase is a working increment with its own commit.</p>
+  <p>The plan differs from the classic in two ways we state plainly. It is a list, not a tree: the /init chain refines documents in sequence, but the phases are flat. And nothing forces the first phase to run end to end, as a walking skeleton would, a thin implementation that links the main components from the start and grows from there (Cockburn, 2004).</p>
+  <p>Phases are also a decomposition of work, not of modules. Parnas (1972) argued that modules should hide the decisions most likely to change, and that splitting by processing step is the weaker criterion. A phase per layer or per step is fine for scheduling work; the module structure is decided in the specification and the schema.</p>
+  <p>Traceability is built in, not recovered later. Each feature requirement has an id; the diagrams of the target state cite those ids; tasks name the production layers they serve; and since 0.9.0 each phase names its tests. Recovering trace links after the fact is hard (Gotel &amp; Finkelstein, 1994); when every artifact cites its source, a missing or unjustified item can be found mechanically (Panda, 2026).</p>
+  <p>The plan also carries the appetite, the budget the developer sets for the work. /plan and /init ask for it, and the plan is never written past it. We cover it with the build loop, where it is enforced.</p>
+
+  <h2 id="preparation">Preparing the project</h2>
+  <p>Before any phase runs, /prepare checks that the gates can be trusted. Its fifteen checks cover the conventions file, the environment, the install command, the exact test command, whether the tests are collected, live-test risks, formatter drift, secrets exposure, side effects, git state, and whether the phase plan parses. The catalogue was sharpened by failures seen in real runs.</p>
+  <p>With the developer's approval it writes the per-project half of the harness: a test-runner subagent, a format hook that runs after every edit, a conventions block in <code>AGENTS.md</code>, and the test scope. It then dry-runs the plan and gives a verdict: ready, ready with warnings, or not ready.</p>
+  <p>In Böckeler's (2026b) terms, the conventions block is a guide and the test-runner and format hook are computational sensors, placed as early as their cost allows. The reason for a separate stage is the test oracle: a gate that runs the wrong interpreter, or a test command that collects nothing, passes everything. The practitioner posts we reviewed build guides and sensors, but none checks whether a repository is ready for them.</p>
+
+  <h2 id="build">The build loop</h2>
+  <p>ralph runs one phase per invocation with <code>--step</code>, each phase in a fresh Claude Code session that gets a self-contained prompt and nothing else. State lives in files: the plan, the progress record, the logs and the appetite ledger. This is Huntley's (2025) loop with a feature list, close to the long-running-agent harness of Young (2025): a set-up stage writes the list, then each session takes one item and commits its work.</p>
+  <p>Inside a phase the agent asks no questions; it works to the end and reports. This runs against the evidence that agents do better when they can ask (Vijayvargiya et al., 2026). The harness makes the trade on purpose: autonomy inside a phase, decisions at its boundaries. What the agent finds outside its phase it reports as discovered work, and ralph stops at the next boundary to ask the developer.</p>
+  <p>Each phase then passes through layered gates (<a href="#figura-4">Figure 4</a>). Most are computational, run by ralph outside the session, so the agent cannot report its own success; one is inferential, a model judging the work. Any red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts in all.</p>
+  <figure class="figura" id="figura-4">
+    <img src="assets/figura-4.png" alt="A phase goes through gates 0 to 3 to completion; any red gate leads to a fix cycle in a new session">
+    <figcaption class="legenda"><b>Figure 4 ·</b> The gates of a phase. Not shown: gate 2b, after gate 2, checks that the tests the plan names exist; gate 2 compares failures with a baseline.</figcaption>
+  </figure>
+  <p>Gate 0 asks whether the session finished, read from its result event, not from its exit code alone. Gate 1 asks whether it changed the tree, as a signal, not a verdict. Gate 2 runs the test suite: the suite is the test oracle, so a phase is only as well checked as its tests are complete, the oracle problem of testing in general (Barr et al., 2015).</p>
+  <p>Since 0.11.0 gate 2 compares failures with a baseline taken before the first phase, and only new failures fail a phase. Comparing test verdicts across versions is the core of regression testing (Yoo &amp; Harman, 2012). The baseline protects attribution, whose failure it is; it does not make the old failures acceptable, and the report keeps listing them.</p>
+  <p>Gate 2b, since 0.9.0, checks that every test the plan names exists. The plan names its tests before the code exists, as test-first development does (Beck, 2003). The gate proves that a test exists, not that it is adequate; adequacy needs a different check, such as mutation analysis (DeMillo et al., 1978).</p>
+  <p>Gate 3 is a separate session, on its own model (sonnet by default), with read tools and, by default, a shell for quick checks. It rules on each task: done or incomplete, with a reason. Separating the builder from the checker is the principle of independent verification (IEEE, 2017). We call gate 3 an independent session, not independent verification in that standard's sense: it shares the model family, and it is told, not forced, to change nothing.</p>
+  <p>Plain model verdicts are noisy: one study found that plain model judgements of documentation consistency flagged over 90% of functions, while checks grounded in execution were precise (Xu et al., 2026; Kiecker et al., 2026). Gate 3 is backed by gate 2 wherever a suite exists, which supplies that grounding. Since 0.7.2 a phase that failed before is always verified on its next run.</p>
+  <p>A phase that passes is committed alone. Since 0.11.1 the commit holds only the files that phase changed, so each phase is one small, reversible change, and files changed before it are listed, not swept in.</p>
+
+  <h2 id="scope">Scope control and least privilege</h2>
+  <p>Implementation sessions run with every permission granted, because a phase must run unattended. The harness narrows what they touch in three layers. The prompt names the files the phase may change and the protected ones it may not. Since 0.13.0, a hook in the session can block edits of protected files. And after the phase, the scope check lists every protected or out-of-area file that changed.</p>
+  <p>Protected files are the secrets (<code>.env</code> files), the harness configuration (<code>.claude/</code>), the specifications (<code>.spec/</code>, the plan excepted) and the context files. A phase that names a protected path may change it. The warning came first, in 0.7.6, by the author's choice; the hook came in 0.13.0, off by default, and the warning stays.</p>
+  <p>Least privilege says each part of a system should run with the fewest rights it needs, and complete mediation says every access should be checked (Saltzer &amp; Schroeder, 1975). The deny hook applies the first to the agent's file tools and fails the second on purpose: a shell command can still write a protected file. It is a guard against accident, not a security boundary.</p>
+  <p>Two findings support this design. Rule files for agents helped through their prohibitions, not their positive directives (Zhang et al., 2026), and protected paths are prohibitions. And a guardrail learned from failure traces, edit only the files you need, cut abnormal executions sharply (Dai &amp; Wang, 2026). Enforcement that no command can get around needs an isolated environment, a sandbox or a container (Gupta, 2026); that is an open gap.</p>
+
+  <h2 id="budget">Budget and decisions</h2>
+  <p>The appetite, since 0.3.7, comes from Shape Up (Singer, 2019): decide how much the work is worth before deciding what it contains, then hold the time fixed and let the scope vary. A plan may declare it in phases, agent-minutes and, since 0.12.0, cost in dollars or tokens.</p>
+  <p>Before each phase ralph checks four signals: the plan has grown past its phase budget, the time spent and projected exceeds the minutes, the agent has reported discovered work, or the cost spent and projected exceeds the cap. On any of them it stops and asks the developer to choose:</p>
+  <ul class="pontos">
+    <li><strong>Hammer the scope:</strong> cut tasks, the scope hammering of Shape Up.</li>
+    <li><strong>Re-bet:</strong> raise the budget with a reason, recorded in the plan, as at Shape Up's betting table.</li>
+    <li><strong>Stop:</strong> the circuit breaker, Shape Up's rule that a project which outgrows its cycle gets no automatic extension.</li>
+  </ul>
+  <p>A running phase is never cut off, and the loop never changes the budget itself: since 0.7.4, ralph restores the budget lines if a session edits them. The name circuit breaker has a different sense in software resilience, a switch that stops calls to a failing service (Nygard, 2018); ours is the project-management sense.</p>
+  <p>Discovered work is change control. An item the agent reports outside its phase becomes a decision: no-go, recorded so it is not proposed again, or planned into a later phase. Since 0.6.0 the developer can also ask for options, [c]hoose: a read-only session proposes two to four solutions, and the chosen one is written into the plan. This option, and its separation of proposing from editing, are the author's own design.</p>
+  <p>The cost cap came from our check of Gupta (2026), who lists a token budget among the bounds of an agent loop and total task cost among what a harness should observe. Every phase now reports what it cost and what the plan has cost so far, in dollars and tokens, with or without a cap.</p>
+  <p>The evidence on stops is a warning. In a study of 885 students given an AI tutor with optional guardrails, half turned them off at least once (Kapoor et al., 2025); with a later trial (Eastwood et al., 2026), the review reads this as: friction that does not visibly pay for itself gets bypassed. The harness has such bypasses, an appetite of none and an option to ignore the budget. Its stops must stay rare and worth their cost.</p>
+
+  <h2 id="review">Human review</h2>
+  <p>After every phase the developer reviews it with a checklist: did it change what it should, does it work when run, are the rules right on an input no test tried, does the report match reality. The routine recommends a second window for this: a long-lived Claude Desktop session that reads the saved log against the plan and the diff, while the command-line session does the work.</p>
+  <p>The review is a lightweight inspection, in the tradition of reading work products against a checklist before they move on (Fagan, 1976). Its weak point is the second window. It is the same vendor and model family as the builder, it reads the agent's own logs, and it can turn review into a second layer of delegation.</p>
+  <p>The literature is clear that finishing a task is not understanding it. AI help raises task completion while lowering the user's understanding (Qiao et al., 2025; Balepur et al., 2026), and unguarded AI help harmed later unaided performance where guarded help largely did not (Bastani et al., 2025). The checklist should therefore ask for the developer's own verdict before the second window's.</p>
+
+  <h2 id="documentation">Documentation and evolution</h2>
+  <p>/ai-context documents the code as it is, never the specification: what is implemented, not what was intended. It regenerates the context files idempotently, stamps the ones it owns, keeps hand-written blocks, and since 0.6.2 refuses to overwrite a file someone edited by hand unless told to.</p>
+  <p>The evidence on context files is mixed. AGENTS.md-style files did not improve task success and raised cost by over 20%, helping mainly where a project's practice is unusual (Gloaguen et al., 2026); random rule files helped as much as curated ones (Zhang et al., 2026). We justify /ai-context as architecture context for /plan and for people, not as a way to make agents better.</p>
+  <p>Evolution is /plan again: every change is a new specification, plan and phase file, under the same gates. The harness evolved the same way, version by version, from what its runs showed; the appendix is that record.</p>
+
+  <h2 id="discussion">What the literature supports and what it qualifies</h2>
+  <p><a href="#tabela-3">Table 3</a> summarizes the mechanisms, the principles behind them and the findings that limit them.</p>
+  <div class="tabela-bloco" id="tabela-3">
+    <p class="legenda"><b>Table 3 ·</b> Each mechanism, the principle it applies, and what the literature qualifies</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 24%">Mechanism</th><th style="width: 34%">Principle and support</th><th>Qualified by</th></tr></thead>
+      <tbody>
+        <tr><td>Specification</td><td>Structured requirements (Mavin et al., 2009); what before how (Wirth, 1971)</td><td>One clarification per feature, in prose (Edwards &amp; Schuster, 2026; Pickering et al., 2025)</td></tr>
+        <tr><td>Production layers</td><td>Non-functional requirements decided up front (Moraes et al., 2026)</td><td>The term Operational Profile already means something else (Musa, 1993)</td></tr>
+        <tr><td>Phase plan</td><td>Stepwise refinement; incremental development (Wirth, 1971; Larman &amp; Basili, 2003)</td><td>Flat, not a tree; no enforced walking skeleton (Cockburn, 2004)</td></tr>
+        <tr><td>Fresh session per phase</td><td>The Ralph loop (Huntley, 2025); long-running harnesses (Young, 2025)</td><td>No questions inside a phase (Vijayvargiya et al., 2026)</td></tr>
+        <tr><td>Gates 2 and 2b</td><td>Test oracles; regression testing; test-first (Barr et al., 2015; Yoo &amp; Harman, 2012; Beck, 2003)</td><td>A test that exists is not a test that is adequate (DeMillo et al., 1978)</td></tr>
+        <tr><td>Gate 3</td><td>Separate builder and checker (IEEE, 2017)</td><td>Model verdicts are noisy without execution (Xu et al., 2026)</td></tr>
+        <tr><td>Scope check and deny hook</td><td>Least privilege (Saltzer &amp; Schroeder, 1975); prohibitions work (Zhang et al., 2026)</td><td>No complete mediation: shell commands pass</td></tr>
+        <tr><td>Appetite</td><td>Fixed time, variable scope (Singer, 2019)</td><td>Friction that does not pay is bypassed (Eastwood et al., 2026)</td></tr>
+        <tr><td>Human review</td><td>Inspection against a checklist (Fagan, 1976)</td><td>Completion is not comprehension (Qiao et al., 2025; Bastani et al., 2025)</td></tr>
+        <tr><td>/ai-context</td><td>Documentation kept in step with the code</td><td>Context files rarely help agents (Gloaguen et al., 2026)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="destaque"><p>The bc-harness life cycle puts established software engineering practice around a coding agent: requirements before code, small verified increments, checks the agent cannot run on itself, a budget only a person can change, and a record of every decision. Whether that improves the software is still to be measured.</p></div>
+
+  <h2 id="limits">Limits and next steps</h2>
+  <p>This is a design rationale, and its limits are those of one. The harness has one main author and has been run on a handful of projects. Several sources are practitioner articles, and the origin of each change is partly the author's own account. Nothing here measures outcomes.</p>
+  <p>Three gaps remain open in the harness itself:</p>
+  <ul class="pontos">
+    <li><strong>An isolated environment.</strong> A sandbox or container would turn the scope rules into limits no command can get around.</li>
+    <li><strong>An application-level check.</strong> An optional smoke command, run after gate 2, would test the running application, not just the suite.</li>
+    <li><strong>Clarification per task.</strong> The evidence favours checking each task for underspecification, with example-anchored questions, before the phase runs.</li>
+  </ul>
+  <p>The next step is a pilot with an intern, already planned in this research track: run the life cycle on a real feature, measure what the gates catch and what review catches, and check whether the developer understands the code the phases produced.</p>
+
+  <h2 id="references">References</h2>
+  <ul class="links">
+    <li><p>Balepur, N., Baumler, C., Chen, V., Choi, E., Rudinger, R., &amp; Boyd-Graber, J. L. (2026). <a href="https://arxiv.org/abs/2607.26375">(Im)Paired programming: Coding agents improve productivity but harm understanding</a> (arXiv:2607.26375). arXiv.</p><span class="url">arxiv.org/abs/2607.26375</span></li>
+    <li><p>Barr, E. T., Harman, M., McMinn, P., Shahbaz, M., &amp; Yoo, S. (2015). <a href="https://doi.org/10.1109/TSE.2014.2372785">The oracle problem in software testing: A survey</a>. IEEE Transactions on Software Engineering, 41(5), 507–525.</p><span class="url">doi.org/10.1109/TSE.2014.2372785</span></li>
+    <li><p>Bastani, H., Bastani, O., Sungu, A., Ge, H., Kabakcı, Ö., &amp; Mariman, R. (2025). <a href="https://doi.org/10.1073/pnas.2422633122">Generative AI without guardrails can harm learning: Evidence from high school mathematics</a>. Proceedings of the National Academy of Sciences, 122(26), e2422633122.</p><span class="url">doi.org/10.1073/pnas.2422633122</span></li>
+    <li><p>Beck, K. (2003). Test-driven development: By example. Addison-Wesley.</p></li>
+    <li><p>Beer and Code. (2026). <a href="https://github.com/beerandcodeteam/beer-and-code-harness">beer-and-code-harness</a> (Version 0.2.0) [Computer software]. GitHub. Accessed 11 December 2026.</p><span class="url">github.com/beerandcodeteam/beer-and-code-harness</span></li>
+    <li><p>Böckeler, B. (2026a, February 17). <a href="https://www.martinfowler.com/articles/exploring-gen-ai/harness-engineering-memo.html">Harness engineering: First thoughts</a>. martinfowler.com.</p><span class="url">www.martinfowler.com/articles/exploring-gen-ai/harness-engineering-memo.html</span></li>
+  </ul>
+  <ul class="links">
+    <li><p>Böckeler, B. (2026b, April 2). <a href="https://martinfowler.com/articles/harness-engineering.html">Harness engineering for coding agent users</a>. martinfowler.com.</p><span class="url">martinfowler.com/articles/harness-engineering.html</span></li>
+    <li><p>Cockburn, A. (2004). Crystal clear. Addison-Wesley.</p></li>
+    <li><p>Dai, W., &amp; Wang, S. (2026). <a href="https://arxiv.org/abs/2609.16287">AgentGuard: Learning execution guardrails from anomalous coding-agent trajectories</a> (arXiv:2609.16287). arXiv.</p><span class="url">arxiv.org/abs/2609.16287</span></li>
+    <li><p>DeMillo, R. A., Lipton, R. J., &amp; Sayward, F. G. (1978). <a href="https://doi.org/10.1109/C-M.1978.218136">Hints on test data selection: Help for the practicing programmer</a>. Computer, 11(4), 34–41.</p><span class="url">doi.org/10.1109/C-M.1978.218136</span></li>
+    <li><p>Eastwood, M., Narne, H., Hilby, J., Denny, P., Aggarwal, A., &amp; Kapoor, A. (2026). <a href="https://arxiv.org/abs/2609.29995">Guardrails or roadblocks? Effects of pedagogical style and context awareness in AI teaching assistants for programming</a> (arXiv:2609.29995). arXiv.</p><span class="url">arxiv.org/abs/2609.29995</span></li>
+    <li><p>Edwards, N., &amp; Schuster, S. (2026). <a href="https://arxiv.org/abs/2603.26233">Ask or assume? Uncertainty-aware clarification-seeking in coding agents</a>. In Proceedings of EMNLP 2026 (arXiv:2603.26233).</p><span class="url">arxiv.org/abs/2603.26233</span></li>
+  </ul>
+  <ul class="links">
+    <li><p>Fagan, M. E. (1976). <a href="https://doi.org/10.1147/sj.153.0182">Design and code inspections to reduce errors in program development</a>. IBM Systems Journal, 15(3), 182–211.</p><span class="url">doi.org/10.1147/sj.153.0182</span></li>
+    <li><p>Gloaguen, T., Mündler-Sasahara, N., Müller, M. N., Raychev, V., &amp; Vechev, M. (2026). <a href="https://arxiv.org/abs/2602.11988">Evaluating AGENTS.md: Are repository-level context files helpful for coding agents?</a> (arXiv:2602.11988). arXiv.</p><span class="url">arxiv.org/abs/2602.11988</span></li>
+    <li><p>Gotel, O. C. Z., &amp; Finkelstein, A. C. W. (1994). <a href="https://doi.org/10.1109/ICRE.1994.292398">An analysis of the requirements traceability problem</a>. In Proceedings of the IEEE International Conference on Requirements Engineering (pp. 94–101).</p><span class="url">doi.org/10.1109/ICRE.1994.292398</span></li>
+    <li><p>Gupta, R. (2026, December). AI agents are failing without this hidden engineering layer: Discover the 8 components of harness engineering that turn powerful AI models into reliable autonomous agents. Medium. Accessed 11 December 2026; web address not recorded.</p></li>
+    <li><p>Huntley, G. (2025, July 14). <a href="https://ghuntley.com/ralph/">Ralph Wiggum as a “software engineer”</a>.</p><span class="url">ghuntley.com/ralph/</span></li>
+    <li><p>IEEE. (2017). <a href="https://doi.org/10.1109/IEEESTD.2017.8055462">IEEE standard for system, software, and hardware verification and validation</a> (IEEE Std 1012-2016; superseded by IEEE Std 1012-2024).</p><span class="url">doi.org/10.1109/IEEESTD.2017.8055462</span></li>
+  </ul>
+  <ul class="links">
+    <li><p>Kapoor, A., Diaz, M., MacNeil, S., Porter, L., &amp; Denny, P. (2025). <a href="https://arxiv.org/abs/2504.11146">Exploring student behaviors and motivations using AI TAs with optional guardrails</a> (arXiv:2504.11146). arXiv.</p><span class="url">arxiv.org/abs/2504.11146</span></li>
+    <li><p>Kiecker, T., Sparka, J. A., Reuter, M., Ziegler, A., &amp; Grunske, L. (2026). <a href="https://arxiv.org/abs/2604.19400">Cascade: Detecting inconsistencies between code and documentation with automatic test generation</a>. In Proceedings of FSE 2026 (arXiv:2604.19400).</p><span class="url">arxiv.org/abs/2604.19400</span></li>
+    <li><p>Lahiri, S. K. (2024). <a href="https://arxiv.org/abs/2406.09757">Evaluating LLM-driven user-intent formalization for verification-aware languages</a> (arXiv:2406.09757). arXiv.</p><span class="url">arxiv.org/abs/2406.09757</span></li>
+    <li><p>Larman, C., &amp; Basili, V. R. (2003). <a href="https://doi.org/10.1109/MC.2003.1204375">Iterative and incremental development: A brief history</a>. Computer, 36(6), 47–56.</p><span class="url">doi.org/10.1109/MC.2003.1204375</span></li>
+    <li><p>Mavin, A., Wilkinson, P., Harwood, A., &amp; Novak, M. (2009). <a href="https://doi.org/10.1109/RE.2009.9">Easy Approach to Requirements Syntax (EARS)</a>. In 2009 17th IEEE International Requirements Engineering Conference (pp. 317–322). IEEE.</p><span class="url">doi.org/10.1109/RE.2009.9</span></li>
+    <li><p>Moraes, J. S. P. de, Martins, M. C., Veiga, E. F., Oliveira, D. G. de, Magalhães, V. R. T., Kudo, T. N., &amp; Bulcão Neto, R. de F. (2026). <a href="https://conteudo.ceia.digital/relatorioestrategico">IA generativa no desenvolvimento de software: Como aumentar produtividade, reduzir riscos e estruturar uma automação confiável</a> [Strategic report]. CEIA, Universidade Federal de Goiás. Accessed 11 December 2026.</p><span class="url">conteudo.ceia.digital/relatorioestrategico</span></li>
+  </ul>
+  <ul class="links">
+    <li><p>Musa, J. D. (1993). <a href="https://doi.org/10.1109/52.199724">Operational profiles in software-reliability engineering</a>. IEEE Software, 10(2), 14–32.</p><span class="url">doi.org/10.1109/52.199724</span></li>
+    <li><p>Nova, M. (2026, September 22). What the heck is agent harness? 8 core components explained through Pi, an open-source coding agent harness. Meri Nova [Substack newsletter]. Accessed 11 December 2026; web address not recorded.</p></li>
+    <li><p>Nygard, M. (2018). <a href="https://pragprog.com/titles/mnee2/release-it-second-edition/">Release it! Design and deploy production-ready software</a> (2nd ed.). Pragmatic Bookshelf.</p><span class="url">pragprog.com/titles/mnee2/release-it-second-edition/</span></li>
+    <li><p>Panda, S. (2026). <a href="https://arxiv.org/abs/2606.30689">Citation discipline in spec-driven development: A cross-model empirical study of output determinism and automated hallucination detection in LLM-generated code</a> (arXiv:2606.30689). arXiv.</p><span class="url">arxiv.org/abs/2606.30689</span></li>
+    <li><p>Parnas, D. L. (1972). <a href="https://doi.org/10.1145/361598.361623">On the criteria to be used in decomposing systems into modules</a>. Communications of the ACM, 15(12), 1053–1058.</p><span class="url">doi.org/10.1145/361598.361623</span></li>
+    <li><p>Pickering, M., Williams, H., Gan, A., He, W., Park, H., Piedrahita Velez, F., Littman, M. L., &amp; Ur, B. (2025). <a href="https://doi.org/10.1145/3706598.3713271">How humans communicate programming tasks in natural language and implications for end-user programming with LLMs</a>. In Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems (pp. 1–34). ACM.</p><span class="url">doi.org/10.1145/3706598.3713271</span></li>
+  </ul>
+  <ul class="links">
+    <li><p>Qiao, Y., Shihab, M. I. H., Haque, S., &amp; Hundhausen, C. (2025). <a href="https://arxiv.org/abs/2511.02922">Faster but not wiser: GitHub Copilot decouples programming performance from code comprehension in brownfield tasks</a> (arXiv:2511.02922). arXiv.</p><span class="url">arxiv.org/abs/2511.02922</span></li>
+    <li><p>Saltzer, J. H., &amp; Schroeder, M. D. (1975). <a href="https://doi.org/10.1109/PROC.1975.9939">The protection of information in computer systems</a>. Proceedings of the IEEE, 63(9), 1278–1308.</p><span class="url">doi.org/10.1109/PROC.1975.9939</span></li>
+    <li><p>Singer, R. (2019). <a href="https://basecamp.com/shapeup">Shape up: Stop running in circles and ship work that matters</a>. Basecamp.</p><span class="url">basecamp.com/shapeup</span></li>
+    <li><p>SubLang. (n.d.). <a href="https://dev.to/sublang/gears-the-spec-syntax-that-makes-ai-coding-actually-work-4f3f">GEARS: The spec syntax that makes AI coding actually work</a>. DEV Community.</p><span class="url">dev.to/sublang/gears-the-spec-syntax-that-makes-ai-coding-actually-work-4f3f</span></li>
+    <li><p>Vijayvargiya, S., Zhou, X., Yerukola, A., Sap, M., &amp; Neubig, G. (2026). <a href="https://arxiv.org/abs/2502.13069">Ambig-SWE: Interactive agents to overcome underspecificity in software engineering</a>. In Proceedings of ICLR 2026 (arXiv:2502.13069).</p><span class="url">arxiv.org/abs/2502.13069</span></li>
+    <li><p>Wirth, N. (1971). <a href="https://doi.org/10.1145/362575.362577">Program development by stepwise refinement</a>. Communications of the ACM, 14(4), 221–227.</p><span class="url">doi.org/10.1145/362575.362577</span></li>
+  </ul>
+  <ul class="links">
+    <li><p>Xu, X., Wahab, Z., Holmes, R., &amp; Lemieux, C. (2026). <a href="https://arxiv.org/abs/2511.00215">DocPrism: Multi-lingual detection of incorrectness inconsistencies between code and documentation</a>. In Proceedings of ISSTA 2026 (arXiv:2511.00215).</p><span class="url">arxiv.org/abs/2511.00215</span></li>
+    <li><p>Yoo, S., &amp; Harman, M. (2012). <a href="https://doi.org/10.1002/stvr.430">Regression testing minimization, selection and prioritization: A survey</a>. Software Testing, Verification and Reliability, 22(2), 67–120.</p><span class="url">doi.org/10.1002/stvr.430</span></li>
+    <li><p>Young, J. (2025, November 26). <a href="https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents">Effective harnesses for long-running agents</a>. Anthropic Engineering.</p><span class="url">www.anthropic.com/engineering/effective-harnesses-for-long-running-agents</span></li>
+    <li><p>Zhang, X., Wang, G., Cui, Y., Qiu, W., Li, Z., Zhu, B., &amp; He, P. (2026). <a href="https://doi.org/10.48550/arXiv.2604.11088">Guardrails beat guidance: A large-scale study of rules, skills, and persistent configuration for coding agents</a> (arXiv:2604.11088). arXiv.</p><span class="url">doi.org/10.48550/arXiv.2604.11088</span></li>
+  </ul>
+
+  <div class="quebra"></div>
+  <h2 id="appendix">Appendix: version history</h2>
+  <p>One row per version, from the archived releases, the repository history, the README notes and the handoffs. Where two records disagreed on a date, we kept the earlier version. Origins the files did not state come from the author.</p>
+  <div class="tabela-bloco" id="tabela-4">
+    <p class="legenda"><b>Table 4 ·</b> What each version changed and where the idea came from</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 13%">Version</th><th style="width: 15%">Date</th><th style="width: 42%">What changed</th><th>Origin</th></tr></thead>
+      <tbody>
+        <tr><td>0.3.0 to 0.3.5</td><td>Sep to Oct 2026</td><td>/prepare, its checks C1 to C15, then fixes found by running it</td><td>Runs on data-engine</td></tr>
+        <tr><td>0.3.6</td><td>5 Oct 2026</td><td>First archived Python edition; format hook fixes</td><td>Beer and Code; runs on data-engine</td></tr>
+        <tr><td>0.3.7</td><td>Oct 2026</td><td>The appetite: phases and agent-minutes, hammer, re-bet, no-go, stop</td><td>Shape Up (Singer, 2019)</td></tr>
+        <tr><td>0.4.0</td><td>5 Nov 2026</td><td>The 12 production layers and the Operational Profile in the /init chain</td><td>CEIA report; the College Harness build</td></tr>
+        <tr><td>0.5.0</td><td>9 Nov 2026</td><td>Live progress while a phase runs</td><td>Restores the progress protocol of ralph.sh</td></tr>
+        <tr><td>0.6.0</td><td>9 Nov 2026</td><td>[c]hoose: proposed solutions for discovered work</td><td>The author's idea</td></tr>
+        <tr><td>0.6.1</td><td>13 Nov 2026</td><td>Commands renamed to bc-harness-py; architecture document</td><td>The author's idea</td></tr>
+        <tr><td>0.6.2</td><td>Nov 2026</td><td>/ai-context keeps hand edits</td><td>Real runs</td></tr>
+        <tr><td>0.6.3</td><td>25 Nov 2026</td><td>Docs in the plugin; the venv guard checks every command in a chain</td><td>Real runs</td></tr>
+        <tr><td>0.6.4</td><td>25 Nov 2026</td><td>First ralph.py test suite; fix cycles get the full prompt; gate 0 reads the result event</td><td>Real runs; restores ralph.sh behaviour</td></tr>
+        <tr><td>0.6.5</td><td>25 Nov 2026</td><td>Robustness: test command on Windows, timeouts, Ctrl+C, no empty commits</td><td>Real runs</td></tr>
+        <tr><td>0.7.0</td><td>25 Nov 2026</td><td>Gate 3, the independent verifier session, in ralph.py</td><td>Restores ralph.sh behaviour; shell access by default is the author's choice</td></tr>
+        <tr><td>0.7.1</td><td>Nov 2026</td><td>ralph's working folder kept out of git</td><td>Restores ralph.sh behaviour</td></tr>
+        <tr><td>0.7.2</td><td>Nov 2026</td><td>Failed phases remembered and always verified; discovered work kept per plan</td><td>Real runs</td></tr>
+        <tr><td>0.7.3</td><td>Nov 2026</td><td>Progress shows the test runner's real summary</td><td>Real runs</td></tr>
+        <tr><td>0.7.4</td><td>30 Nov 2026</td><td>[c]hoose can no longer change the budget lines</td><td>A run on search_project</td></tr>
+        <tr><td>0.7.5</td><td>8 Dec 2026</td><td>Cost and tokens per session, phase, run and plan</td><td>Nova (2026)</td></tr>
+        <tr><td>0.7.6</td><td>8 Dec 2026</td><td>Scope check, a warning after each phase</td><td>Nova (2026); warning, not block, by the author's choice</td></tr>
+        <tr><td>0.7.7</td><td>8 Dec 2026</td><td>Optional limit on the MCP servers sessions load</td><td>Nova (2026); off by default, by the author's choice</td></tr>
+        <tr><td>0.7.8</td><td>8 Dec 2026</td><td>Model choice for implementation sessions</td><td>Nova (2026)</td></tr>
+        <tr><td>0.8.0</td><td>8 Dec 2026</td><td>Session summaries from the transcripts</td><td>Nova (2026)</td></tr>
+        <tr><td>0.9.0</td><td>8 Dec 2026</td><td>Gate 2b: the tests the plan names must exist</td><td>Real runs</td></tr>
+        <tr><td>0.9.1</td><td>9 Dec 2026</td><td>Install from the GitHub repository</td><td>Sharing the plugin with others</td></tr>
+        <tr><td>0.10.0</td><td>9 Dec 2026</td><td>/plan checks every feature against the 12 layers</td><td>Follow-up of 0.4.0; CEIA report</td></tr>
+        <tr><td>0.10.1, 0.10.2</td><td>9 Dec 2026</td><td>/plan and /prepare print a ralph command that exists, in one portable line</td><td>Real runs</td></tr>
+        <tr><td>0.11.0</td><td>9 Dec 2026</td><td>Gate 2 baseline: only new failures fail a phase</td><td>A run on search_project</td></tr>
+        <tr><td>0.11.1, 0.11.2</td><td>9 Dec 2026</td><td>Next command in the report; commits hold only the phase's files; tokens of resumed sessions</td><td>Runs on search_project</td></tr>
+        <tr><td>0.12.0</td><td>11 Dec 2026</td><td>Cost cap in dollars or tokens; cost after every phase; re-bet for cost</td><td>Gupta (2026)</td></tr>
+        <tr><td>0.13.0</td><td>11 Dec 2026</td><td>Deny hook for protected files, off by default</td><td>Gupta (2026); first named in the Nova analysis</td></tr>
+      </tbody>
+    </table>
+  </div>
+</article>
+<script src="documento.js"></script>
+</body>
+</html>

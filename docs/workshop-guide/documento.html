@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bc-harness Workshop · bc-harness-py</title>
+<link rel="stylesheet" href="documento.css">
+<style>
+  /* Sections and sub-sections of the guide (Heading 2 and 3 in the Word file); the skill CSS styles only h2. */
+  .conteudo h3 { font: 700 13.5px/19px 'Red Hat Display', Arial, sans-serif; color: var(--navy); }
+  .conteudo h4 { font: 700 12.7px/18px 'Red Hat Display', Arial, sans-serif; color: var(--navy); }
+  .conteudo > * + h3 { margin-top: 16px; }
+  .conteudo > * + h4 { margin-top: 12px; }
+  .conteudo > h3 + *, .conteudo > h4 + * { margin-top: 6px; }
+  .conteudo > h2 + h3 { margin-top: 10px; }
+  .pagina.continua .conteudo > h3:first-child, .pagina.continua .conteudo > h4:first-child { margin-top: 0; }
+  .tabela code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body data-produto="bc-harness-py" data-data="11 December 2026">
+<article class="documento">
+  <p class="categoria">Workshop guide</p>
+  <h1 class="titulo">bc-harness Workshop</h1>
+  <p>The idea, three tracks, and the commands for each. A short guide for a hands-on session: bring an idea — a toy project or a change to the code you work on — and build it with the bc-harness. It explains the harness in a few pages, helps you pick one of three tracks, and lists the commands to run in each, in order.</p>
+  <p><strong>What you will find:</strong> the bc-harness in five minutes (chapter 1); the setup to do before the session (chapter 2); how to pick your track (chapter 3); the three tracks, step by step — a new project from scratch (4), a change to code that has never seen the harness (5), and a change to code that is already prepared, which is also where you go when you finish early (6); the routine for every phase and what to do when ralph stops (7); and a one-page cheat sheet (8).</p>
+  <p><strong>Who it is for:</strong> developers who already use Claude Code, or have it installed and signed in, and want to try the bc-harness on a real piece of work in an afternoon.</p>
+  <p><strong>How to use it:</strong> do chapter 2 before the session. On the day, read chapters 1 and 3, pick your track, and follow its chapter with Claude Code open beside it. The full process guide, <code>meta-harness-Tutorial.docx</code>, explains every step in depth; section references like (guide §6.2) point to it.</p>
+  <p><strong>Version:</strong> 1 (2026-11-30), for the bc-harness plugin 0.13.0 or later (Python edition).</p>
+
+  <h2 id="contents">Contents</h2>
+  <ul class="links">
+    <li><p><a href="#five-minutes">1. The bc-harness in five minutes</a></p></li>
+    <li><p><a href="#before">2. Before the session</a></p></li>
+    <li><p><a href="#pick">3. Pick your track</a></p></li>
+    <li><p><a href="#track-a">4. Track A — a new project from scratch</a></p></li>
+    <li><p><a href="#track-b">5. Track B — a change to code that is not prepared</a></p></li>
+    <li><p><a href="#track-c">6. Track C — a change to prepared code</a></p></li>
+    <li><p><a href="#every-phase">7. Every phase: run, review, decide</a></p></li>
+    <li><p><a href="#cheat-sheet">8. Cheat sheet</a></p></li>
+    <li><p><a href="#links">Links and references</a></p></li>
+  </ul>
+
+  <h2 id="five-minutes">1. The bc-harness in five minutes</h2>
+  <p>An AI coding agent is quick, but left alone on a vague request it guesses, skips what it finds hard, and reports success anyway. The <strong>bc-harness</strong> is a Claude Code plugin that puts rails around it. It does not write code from a loose idea. It first helps you write a specification, splits the work into small <strong>phases</strong>, and then lets an autonomous loop, <strong>ralph</strong>, implement one phase per fresh agent session, checking each one with gates it runs itself instead of trusting the agent's report (<a href="#figura-1">Figure 1</a>).</p>
+  <figure class="figura" id="figura-1">
+    <img src="assets/figura-1.png" alt="The stages of the bc-harness, from the idea to tested code; the harness steps in blue, the developer&#x27;s in amber">
+    <figcaption class="legenda"><b>Figure 1 ·</b> The stages. Blue: the harness writes and checks. Amber: what only you can do.</figcaption>
+  </figure>
+  <h3>The pieces you will use</h3>
+  <p><a href="#tabela-1">Table 1</a> lists the pieces, what each does and what it writes:</p>
+  <div class="tabela-bloco" id="tabela-1">
+    <p class="legenda"><b>Table 1 ·</b> The pieces you will use</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 25%">Command</th><th style="width: 43%">What it does</th><th>What it writes</th></tr></thead>
+      <tbody>
+        <tr><td><code>/init</code></td><td>Interviews you about a new project, then derives user stories, a database schema and a phase plan, one document per run</td><td><code>.spec/init/*.md</code></td></tr>
+        <tr><td><code>/plan "&lt;change&gt;"</code></td><td>Turns the description of one change into a formal spec and a phase plan; never writes code</td><td><code>.spec/features/&lt;slug&gt;/</code></td></tr>
+        <tr><td><code>/ai-context</code></td><td>Reads the code as it is and documents it for the agents (needs git)</td><td><code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/*.md</code></td></tr>
+        <tr><td><code>/prepare</code></td><td>Audits the repository, and with your approval creates the environment, the test set-up and the agent tooling, then dry-runs the plan</td><td><code>.venv</code>, <code>.claude/</code>, an environment block in <code>AGENTS.md</code> or <code>CLAUDE.md</code></td></tr>
+        <tr><td><code>ralph.py</code></td><td>Runs the plan, one phase per fresh session, with gates and fix cycles; a Python script you start from a terminal</td><td>the code, one phase at a time</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>How the pieces fit together</h3>
+  <p>The pieces live in three places (<a href="#figura-2">Figure 2</a>). In <strong>Claude Code</strong>, the plugin: the four commands are routers that ask you, hand the writing to <strong>subagents</strong>, and check the result on disk; <code>/init</code>'s steps interview you and write directly. A hook keeps every session on the project's own Python. In a <strong>terminal</strong>, outside Claude Code, <code>ralph.py</code> runs the plan. Everything they produce lands in <strong>your project as files</strong>. There is no hidden state: what the agents know is what those files say.</p>
+  <figure class="figura" id="figura-2">
+    <img src="assets/figura-2.png" alt="The plugin&#x27;s commands in Claude Code, ralph in a terminal, and the files each writes in the project">
+    <figcaption class="legenda"><b>Figure 2 ·</b> How it is built: the plugin in Claude Code, ralph in a terminal, and the files each writes.</figcaption>
+  </figure>
+  <h3>How ralph builds a phase</h3>
+  <p>ralph gives each <code>## Phase N:</code> block of the plan to a new Claude session, then decides by itself whether the phase is done. A red gate starts a <strong>fix cycle</strong>: a new session gets the phase and the real failure, up to three attempts in all (<a href="#figura-3">Figure 3</a>, <a href="#tabela-2">Table 2</a>).</p>
+  <figure class="figura" id="figura-3">
+    <img src="assets/figura-3.png" alt="The gates ralph runs after each phase session, and the fix cycle a red gate starts">
+    <figcaption class="legenda"><b>Figure 3 ·</b> How ralph validates each phase.</figcaption>
+  </figure>
+  <div class="tabela-bloco" id="tabela-2">
+    <p class="legenda"><b>Table 2 ·</b> The gates</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 16%">Gate</th><th>The question ralph answers</th></tr></thead>
+      <tbody>
+        <tr><td>G0</td><td>Did the session really finish (and not stop on an error)?</td></tr>
+        <tr><td>G1</td><td>Did it write anything? A signal only: a phase that was already done changes nothing.</td></tr>
+        <tr><td>G2</td><td>Does the project's test suite pass? ralph runs it itself, outside the agent's session.</td></tr>
+        <tr><td>G3</td><td>Is each task really in the code? A second, independent session reads the code and gives every task <code>TASK &lt;n&gt;: DONE</code> or <code>INCOMPLETE — &lt;what is missing&gt;</code>. By default it runs whenever G0–G2 are not enough on their own, and always on a phase that failed in an earlier run (guide §6.1).</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul class="pontos">
+    <li><strong>Rule:</strong> The gates catch a lot, but you are still the reviewer. Run ralph with <code>--step</code> — one phase, then stop — and look at each phase before running the next (chapter 7).</li>
+  </ul>
+  <h3>What it adds to working in an AI chat</h3>
+  <p>You could ask an AI chat for the same code. What a chat does not give you is the process around the code. The bc-harness adds six things (<a href="#tabela-3">Table 3</a>):</p>
+  <div class="tabela-bloco" id="tabela-3">
+    <p class="legenda"><b>Table 3 ·</b> What the bc-harness adds to working in an AI chat</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 23%"></th><th style="width: 42%">The bc-harness</th><th>In an ad-hoc chat</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Decisions</strong></td><td>Kept in files (spec, stories, schema, plan) that every session reads first</td><td>Scroll away, or get summarised when the context fills</td></tr>
+        <tr><td><strong>The invisible stack</strong></td><td>All 12 production layers get a decision: in <code>/init</code> for the project, in <code>/plan</code> for each feature (<a href="#figura-4">Figure 4</a>)</td><td>Only the layers you think to ask about</td></tr>
+        <tr><td><strong>Checking</strong></td><td>ralph runs the suite, checks that the tests the plan named exist, and has a second session verify every task</td><td>"All tests pass", on the agent's word</td></tr>
+        <tr><td><strong>Context</strong></td><td>A fresh session per phase, with the project's rules, the spec and only its own tasks</td><td>One long thread that drifts as it grows</td></tr>
+        <tr><td><strong>Scope and cost</strong></td><td>The appetite, discovered work and scope warnings stop and ask you; every phase shows what it cost</td><td>The scope grows without anyone deciding</td></tr>
+        <tr><td><strong>Record</strong></td><td>Phase logs, a session summary and one git commit per phase: every step can be checked or undone</td><td>A transcript, if you saved it</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The difference is largest in the <strong>invisible stack</strong> (<a href="#figura-4">Figure 4</a>, after CEIA-UFG, <a href="https://conteudo.ceia.digital/relatorioestrategico">IA Generativa no Desenvolvimento de Software</a>, p. 9). A prototype is a frontend and a backend, and there an AI assistant seems to do almost everything. Production also needs authentication, deploy, CI/CD, security, rate limiting, cache, scale, observability and recovery. The report finds that writing code takes 11% of a developer's time (p. 8) and places the other 89% in this invisible stack.</p>
+  <figure class="figura" id="figura-4">
+    <img src="assets/figura-4.png" alt="The two layers a prototype sees and the twelve production layers, with where the harness decides, plans and verifies each">
+    <figcaption class="legenda"><b>Figure 4 ·</b> The invisible stack: the 12 production layers, and where the harness decides, plans and verifies them.</figcaption>
+  </figure>
+
+  <h2 id="before">2. Before the session</h2>
+  <p>Do this once, before the day: it takes about twenty minutes, and nothing in the tracks works without it (<a href="#tabela-4">Table 4</a>).</p>
+  <div class="tabela-bloco" id="tabela-4">
+    <p class="legenda"><b>Table 4 ·</b> What you need before the session</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 22%">You need</th><th style="width: 48%">How</th><th>Check</th></tr></thead>
+      <tbody>
+        <tr><td>Claude Code, signed in</td><td>The installer below, then <code>claude auth login</code> once. Needs a Pro, Max, Team or Enterprise plan, or a Console account (the free plan has no Claude Code)</td><td><code>claude auth status</code> shows <code>"loggedIn": true</code></td></tr>
+        <tr><td>Python 3.12 or newer</td><td><a href="https://www.python.org">python.org</a> (keep the “py launcher” option on Windows)</td><td><code>py --version</code> or <code>python --version</code></td></tr>
+        <tr><td>Git</td><td><a href="https://git-scm.com">git-scm.com</a> (Git Bash on Windows). Tracks B and C need a git repository, and <code>/ai-context</code> refuses to run without one</td><td><code>git --version</code></td></tr>
+        <tr><td>The bc-harness plugin</td><td>The two plugin commands below (access to the private repo needed), then restart Claude Code</td><td>type <code>/bc-harness-py:</code> in Claude Code: it offers <code>init</code>, <code>plan</code>, <code>prepare</code>, <code>ai-context</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Install Claude Code</strong> with the native installer (no administrator rights needed; it updates itself), then check it with <code>claude --version</code> and sign in once with <code>claude auth login</code>, which opens the browser. <code>claude doctor</code> diagnoses a broken install. With Node.js 22 or newer, <code>npm install -g @anthropic-ai/claude-code</code> works too:</p>
+  <pre class="codigo"># Windows (PowerShell)
+irm https://claude.ai/install.ps1 | iex
+# macOS, Linux or WSL
+curl -fsSL https://claude.ai/install.sh | bash</pre>
+  <p><strong>Then install the plugin</strong> from its GitHub repository. The repository is private: your GitHub account needs read access to <a href="https://github.com/coderivy-ai/bc-harness-py">coderivy-ai/bc-harness-py</a>, and git must be signed in to GitHub, since Claude Code clones it with git. <code>claude plugin marketplace update beer-and-code</code> fetches a newer version later:</p>
+  <pre class="codigo">claude plugin marketplace add coderivy-ai/bc-harness-py
+claude plugin install bc-harness-py@beer-and-code</pre>
+  <p><strong>Installed an older copy from a folder?</strong> Both use the marketplace name <code>beer-and-code</code>, so remove the old one first; the last command should show <code>beer-and-code</code> coming from <code>coderivy-ai/bc-harness-py</code>:</p>
+  <pre class="codigo">claude plugin uninstall bc-harness-py@beer-and-code
+claude plugin marketplace remove beer-and-code
+claude plugin marketplace add coderivy-ai/bc-harness-py
+claude plugin install bc-harness-py@beer-and-code
+claude plugin marketplace list</pre>
+  <ul class="pontos">
+    <li><strong>Commands are namespaced.</strong> This guide writes <code>/init</code>, <code>/plan</code>, <code>/prepare</code>, <code>/ai-context</code> in the text; in Claude Code you type <code>/bc-harness-py:init</code>, <code>/bc-harness-py:plan</code> and so on. The command boxes show the full form.</li>
+    <li><strong>Where ralph is.</strong> <code>ralph.py</code> ships inside the installed plugin: <code>~/.claude/plugins/cache/beer-and-code/bc-harness-py/&lt;version&gt;/scripts/ralph.py</code> (on Windows, <code>~</code> is your user folder). You rarely need the path: <code>/prepare</code> ends by printing the exact ralph command for your project, which you copy. This guide writes it as <code>"&lt;ralph.py&gt;"</code>. The version is part of the path: after <code>claude plugin marketplace update beer-and-code</code> the new version gets its own folder next to the old one, so a saved command keeps running the old ralph. Use the newest folder, or run <code>/prepare</code> again.</li>
+    <li><strong>Where ralph runs.</strong> In a terminal at the project root, <strong>outside</strong> Claude Code: ralph starts its own Claude sessions. Keep one terminal for ralph and Claude Code open in another for the commands, with Claude Desktop beside them (below).</li>
+  </ul>
+  <ul class="pontos">
+    <li><strong>Watch out:</strong> ralph's sessions run unattended with full permissions in your folder. Use a toy folder, or a <strong>feature branch</strong> of your work repository — never its main branch — and keep real secrets (<code>.env</code> files that the code loads) out of it. <code>/prepare</code> points out the risky cases (guide §5.6, §8).</li>
+  </ul>
+  <h3>Two windows: the CLI builds, Claude Desktop follows along</h3>
+  <p>The commands and ralph run in the terminal, in Claude Code (the CLI). Beside them, keep <strong>one Claude Desktop session</strong> (its Code tab) open on the project folder for the whole change. It never runs the harness: it reads, explains and drafts. Two things make it worth the extra window. It stays open across every phase, so it knows the whole change, while each of ralph's sessions starts fresh. And it did not write the code, so it checks the work without taking the agent's own report at its word (<a href="#tabela-5">Table 5</a>).</p>
+  <div class="tabela-bloco" id="tabela-5">
+    <p class="legenda"><b>Table 5 ·</b> What to ask Claude Desktop, and when</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 25%">When</th><th style="width: 47%">Ask Claude Desktop</th><th>Then, in the terminal</th></tr></thead>
+      <tbody>
+        <tr><td>Before <code>/init</code> or <code>/plan</code></td><td>“Read the code and draft a description of &lt;my change&gt; for /plan: what changes, acceptance criteria I can check, what is out of scope, a small appetite.”</td><td>Paste the text into <code>/plan "…"</code> or the <code>/init</code> interview</td></tr>
+        <tr><td>When <code>/init</code>, <code>/plan</code> or <code>/prepare</code> asks you something</td><td>Paste the question: “what does each answer mean for the plan?”</td><td>Answer it</td></tr>
+        <tr><td>After each <code>ralph --step</code></td><td>Copy the terminal output into a file (for example <code>.spec/logs/phase-03.txt</code>), then: “check this log against the plan and the diff — did the phase do what it should, do its numbers hold, is there anything to fix first?”</td><td>Run the next phase, or fix first</td></tr>
+        <tr><td>When ralph stops at “APPETITE” or “DISCOVERED WORK”</td><td>“ralph stopped here — what are my options, and which do you recommend?”</td><td>Answer ralph's prompt</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul class="pontos">
+    <li><strong>Rule:</strong> While ralph is running, ask the Desktop session only to <strong>read</strong>: two agents editing the same folder at once overwrite each other's work. Let it edit files or commit only between phases, and only when you ask. ralph's own session logs are in <code>.phases/logs/</code> (since 0.8.0, <code>python ralph.py --summary</code> condenses them into <code>.phases/summary.md</code> for the Desktop session to read), but the gate verdicts, the file list and the final report are only in the terminal, which is why the terminal output is the log to save.</li>
+  </ul>
+
+  <h2 id="pick">3. Pick your track</h2>
+  <p><a href="#tabela-6">Table 6</a> matches your situation to a track and its chapter; <a href="#figura-5">Figure 5</a> shows the commands each track runs.</p>
+  <div class="tabela-bloco" id="tabela-6">
+    <p class="legenda"><b>Table 6 ·</b> Pick your track</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 52%">Your situation</th><th style="width: 16%">Track</th><th>Chapter</th></tr></thead>
+      <tbody>
+        <tr><td>A toy idea, or a small new tool, starting from an empty folder</td><td>A</td><td>4 — a new project</td></tr>
+        <tr><td>A change to the code you work on, which has never been through <code>/ai-context</code> or <code>/prepare</code></td><td>B</td><td>5 — unprepared code</td></tr>
+        <tr><td>A change to code that already has the harness files (<code>AGENTS.md</code> from <code>/ai-context</code> and an environment block from <code>/prepare</code>) — including the project you just built in track A or changed in track B</td><td>C</td><td>6 — prepared code</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <figure class="figura" id="figura-5">
+    <img src="assets/figura-5.png" alt="The three tracks, A, B and C, and the commands each runs, in order">
+    <figcaption class="legenda"><b>Figure 5 ·</b> The three tracks and the commands each runs, in order.</figcaption>
+  </figure>
+  <h3>Keep it small: set an appetite</h3>
+  <p>A phase takes from a few minutes to over half an hour of agent time, so in a workshop the size of the plan decides whether you finish. Both <code>/init</code> (its last step) and <code>/plan</code> ask for an <strong>appetite</strong>: a budget in phases and agent-minutes. Answer with a small one, for example <strong>3 phases and 60 agent-minutes</strong>. The plan is never written past it, and ralph stops and asks you before the work outgrows it (guide §6.4).</p>
+  <p>After every phase ralph also shows what it cost, and the plan so far, in dollars at API prices and in tokens. To cap the spend too, add <code>--appetite-cost 5</code> to the ralph command ($5; <code>--appetite-cost-unit tokens</code> with <code>20M</code> caps tokens instead). Without it ralph reports the cost but never stops on it.</p>
+  <ul class="pontos">
+    <li><strong>Workshop tip:</strong> Pick a change you could describe in two or three sentences, with a result you can see: an endpoint that answers, a command that prints, a page that shows something. “A to-do API with due dates” is a good toy; “rewrite the billing module” is not a workshop change.</li>
+  </ul>
+
+  <h2 id="track-a">4. Track A — a new project from scratch</h2>
+  <p>You start from an empty folder and end with a specified, tested project. The <code>/init</code> chain does the specification; ralph builds it (<a href="#tabela-7">Table 7</a>).</p>
+  <div class="tabela-bloco" id="tabela-7">
+    <p class="legenda"><b>Table 7 ·</b> Track A, step by step</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 7%">#</th><th style="width: 43%">Run</th><th>What you do</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><code>mkdir my-app &amp;&amp; cd my-app &amp;&amp; git init</code>, then start <code>claude</code> there</td><td>Git is optional for ralph (<code>--no-git</code>) but <code>/ai-context</code> needs it. ralph commits only the files each phase changed, but put <code>.venv/</code> in <code>.gitignore</code> now so its files stay out of ralph's lists (ralph keeps its own <code>.phases/</code> out by itself)</td></tr>
+        <tr><td>2</td><td><code>/bc-harness-py:init</code></td><td>Answer the interview about your idea and its stack. It writes <code>.spec/init/project-description.md</code></td></tr>
+        <tr><td>3</td><td><code>/bc-harness-py:init</code> again, until it says “Chain complete and fresh”</td><td>Each run does the next step: user stories, database schema, phase plan. Review each document; at the phase plan, give the appetite (chapter 3)</td></tr>
+        <tr><td>4</td><td>Write <code>CLAUDE.md</code></td><td>The conventions every phase must follow: where the spec is, the folder structure, the domain rules a wrong default would break, the test style (guide §5.1). You can ask Claude to draft it from <code>.spec/init/</code> and then correct it</td></tr>
+        <tr><td>5</td><td><code>/bc-harness-py:prepare</code></td><td>Read the audit, approve the fix groups (it creates <code>.venv</code>, the test runner, the format hook, the environment block) and check the verdict is “READY”. Copy the ralph command it prints</td></tr>
+        <tr><td>6</td><td>In the ralph terminal: the command from step 5</td><td>One phase per run. After each, do the review of chapter 7, then run it again for the next phase</td></tr>
+        <tr><td>7</td><td><code>/bc-harness-py:ai-context</code></td><td>After the last phase: it documents the code as it now is, for the next change (track C)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h4>The commands, in order</h4>
+  <pre class="codigo">/bc-harness-py:init                  # repeat until: Chain complete and fresh
+#  write CLAUDE.md
+/bc-harness-py:prepare
+python "&lt;ralph.py&gt;" --step --input .spec/init/project-phases.md     # repeat per phase
+/bc-harness-py:ai-context            # after the last phase</pre>
+  <ul class="pontos">
+    <li><strong>Workshop tip:</strong> Keep the first interview short: say it is a <strong>prototype</strong>, name one stack you know, and mark everything beyond the first useful slice as “later”. The plan follows what you say here.</li>
+  </ul>
+
+  <h2 id="track-b">5. Track B — a change to code that is not prepared</h2>
+  <p>Your repository has never seen the harness. Before the agents can change it safely, it needs two things: documentation the agents can read (<code>/ai-context</code>) and a working, isolated environment with a trustworthy test command (<code>/prepare</code>). Then <code>/plan</code> turns your change into phases (<a href="#tabela-8">Table 8</a>).</p>
+  <div class="tabela-bloco" id="tabela-8">
+    <p class="legenda"><b>Table 8 ·</b> Track B, step by step</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 7%">#</th><th style="width: 43%">Run</th><th>What you do</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><code>git switch -c workshop/&lt;change&gt;</code></td><td>A branch for the session, from a <strong>clean</strong> working tree. ralph commits only the files each phase changed and leaves out (and lists) files you changed before it; make sure <code>.venv/</code> is in <code>.gitignore</code></td></tr>
+        <tr><td>2</td><td><code>/bc-harness-py:ai-context</code></td><td>Documents the code as it is: <code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/</code>. If the repository already has a hand-written <code>CLAUDE.md</code> or <code>AGENTS.md</code>, use <code>/bc-harness-py:ai-context --adopt</code> so its rules are kept</td></tr>
+        <tr><td>3</td><td><code>/bc-harness-py:prepare</code></td><td>Read the 15 checks; approve the fix groups. Do the manual actions it lists (for example a formatting-only commit, or moving a <code>.env</code> away)</td></tr>
+        <tr><td>4</td><td><code>/bc-harness-py:plan "&lt;your change&gt;"</code></td><td>Confirm the acceptance criteria and the appetite, approve the spec, answer the clarifying questions, approve the phases. It writes <code>.spec/features/&lt;slug&gt;/</code></td></tr>
+        <tr><td>5</td><td><code>/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md</code></td><td>Validates and dry-runs the new plan; copy the ralph command it prints</td></tr>
+        <tr><td>6</td><td>In the ralph terminal: that command</td><td>One phase per run, with the review of chapter 7 after each</td></tr>
+        <tr><td>7</td><td><code>/bc-harness-py:ai-context</code></td><td>Refreshes the documentation with your change. Then review <code>git diff</code> and the commits on your branch</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h4>The commands, in order</h4>
+  <pre class="codigo">git switch -c workshop/&lt;change&gt;
+/bc-harness-py:ai-context            # --adopt if CLAUDE.md / AGENTS.md are hand-written
+/bc-harness-py:prepare
+/bc-harness-py:plan "&lt;your change&gt;"
+/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md
+python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md    # repeat per phase
+/bc-harness-py:ai-context</pre>
+  <ul class="pontos">
+    <li><strong>Watch out:</strong> Real codebases bring problems a new folder doesn't have, and <code>/prepare</code> exists to find them before ralph does: scripts named like tests that pytest collects (gate 2 red before phase 1), a formatter that would rewrite whole files on the first edit, and <code>.env</code> files the code loads automatically. Fix what it reports as a blocker before the first phase (guide §5.6).</li>
+  </ul>
+  <ul class="pontos">
+    <li><strong>Workshop tip:</strong> <code>/bc-harness-py:prepare --check</code> runs the audit only, writing nothing and running nothing — a safe first look at an unfamiliar repository.</li>
+  </ul>
+
+  <h2 id="track-c">6. Track C — a change to prepared code</h2>
+  <p>The repository already has the harness files: the documentation from <code>/ai-context</code> and the environment from <code>/prepare</code>. That is the case for a project you finished in track A or changed in track B — so this is also the track for <strong>your next feature when you finish early</strong>. Only the plan is new (<a href="#tabela-9">Table 9</a>).</p>
+  <div class="tabela-bloco" id="tabela-9">
+    <p class="legenda"><b>Table 9 ·</b> Track C, step by step</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 7%">#</th><th style="width: 43%">Run</th><th>What you do</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><code>/bc-harness-py:plan "&lt;your change&gt;"</code></td><td>As in track B: criteria, appetite, spec, questions, phases</td></tr>
+        <tr><td>2</td><td><code>/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md</code></td><td>Usually nothing to fix; it validates and dry-runs the plan. Pass <code>--plan</code>: without it, <code>/prepare</code> picks the project's <code>/init</code> plan first</td></tr>
+        <tr><td>3</td><td>In the ralph terminal: the command it prints</td><td>One phase per run, with the review of chapter 7</td></tr>
+        <tr><td>4</td><td><code>/bc-harness-py:ai-context</code></td><td>Refreshes the documentation</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h4>The commands, in order</h4>
+  <pre class="codigo">/bc-harness-py:plan "&lt;your change&gt;"
+/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md
+python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md    # repeat per phase
+/bc-harness-py:ai-context</pre>
+  <ul class="pontos">
+    <li><strong>Workshop tip:</strong> Hand-written notes in the generated <code>AGENTS.md</code> or <code>docs/agents/*.md</code> survive <code>/ai-context</code> when you wrap them in <code>&lt;manual&gt;</code> … <code>&lt;/manual&gt;</code>, each tag alone on its line. Edits elsewhere in those files are detected and never silently overwritten: <code>/ai-context</code> skips the file and tells you to re-run with <code>--adopt</code> (keep them) or <code>--overwrite</code> (discard them).</li>
+  </ul>
+
+  <h2 id="every-phase">7. Every phase: run, review, decide</h2>
+  <p><strong>Run one phase</strong> with <code>--step</code> — ralph prints each task as it starts and finishes, the test results, the gate verdicts and what the phase and the plan so far cost, in dollars and tokens — then <strong>review it</strong> with the checklist below, and <strong>decide</strong>: accept and run the next phase, or fix something first.</p>
+  <h3>The review checklist</h3>
+  <p><a href="#tabela-10">Table 10</a> is the checklist:</p>
+  <div class="tabela-bloco" id="tabela-10">
+    <p class="legenda"><b>Table 10 ·</b> The review checklist</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 33%">Check</th><th>How</th></tr></thead>
+      <tbody>
+        <tr><td>Did the phase change what it should?</td><td>ralph's list of files at the end of the phase and, since 0.7.6, its “scope check” warnings: protected files, or files outside the phase's areas (or <code>git show</code>). With <code>--scope-check deny</code>, also the edits of protected files it blocked</td></tr>
+        <tr><td>Does it work?</td><td>Run it: call the endpoint, run the command, open the page</td></tr>
+        <tr><td>Are the rules right?</td><td>Read the code of each business rule; try an input no test tried</td></tr>
+        <tr><td>Does the report match reality?</td><td>Read the end of the agent's reply as a lead, not a result; count and check the numbers it gives</td></tr>
+        <tr><td>Do the plan's tests exist?</td><td>ralph checks the names (gate 2b)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul class="pontos">
+    <li><strong>Workshop tip:</strong> Do this review with your Claude Desktop session (chapter 2): give it the saved terminal output and ask it to go through the checklist with the diff. You still decide; it saves you the reading and the counting.</li>
+  </ul>
+  <h3>When ralph stops</h3>
+  <p><a href="#tabela-11">Table 11</a> lists what you may see and what to do:</p>
+  <div class="tabela-bloco" id="tabela-11">
+    <p class="legenda"><b>Table 11 ·</b> When ralph stops</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 37%">What you see</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td>“FAILED after 3 attempts” (a red suite)</td><td>Read <code>.phases/logs/&lt;phase&gt;.log</code>. Fix the code or the plan; the phase stays pending, so run <code>--step</code> again</td></tr>
+        <tr><td>“gate 3 FAILED”, a × TASK line</td><td>The verifier's reason is already in the fix cycle. If it still fails, a real gap goes upstream (below); a wrong verdict means the task's acceptance criteria need sharpening</td></tr>
+        <tr><td>“NOT MARKED DONE”: no files changed</td><td>The agent stopped to ask something. Answer it in the spec or <code>CLAUDE.md</code> and run the phase again</td></tr>
+        <tr><td>“APPETITE” (exit code 3)</td><td>The work outgrew the budget: phases, agent-minutes or (with <code>--appetite-cost</code>) cost. Answer <code>[h]ammer</code> to cut tasks, <code>[r]e-bet</code> to give a new limit with a reason and go on, or <code>[s]top</code> (guide §6.4)</td></tr>
+        <tr><td>“DISCOVERED WORK” (exit code 3)</td><td>A session found work outside its phase: mark each item no-go or planned, or answer <code>[c]hoose</code> to have a solution proposed and written into the plan. A new task never raises the budget: if it does not fit, the next run stops at “APPETITE”</td></tr>
+        <tr><td>“usage limit reached”</td><td>ralph waits for the reset and re-runs the same attempt; <code>--no-limit-wait</code> stops instead</td></tr>
+        <tr><td>“gate 2 PASSED — red only on N test(s) that already failed”</td><td>Not a stop: those tests failed before the run (the gate 2 baseline). Fix them in a change of their own, not inside this phase</td></tr>
+        <tr><td>“Gate 2 cannot run: pytest is not installed”</td><td>Run <code>/prepare</code> again and approve “Create environment”</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Where to fix what you find:</strong></p>
+  <ul class="pontos">
+    <li><strong>A bug in the code:</strong> fix it, add a test that would have caught it, and add the rule to <code>CLAUDE.md</code> so later phases follow it.</li>
+    <li><strong>Something the spec never said:</strong> track A, correct the <code>.spec/init/</code> document and re-run <code>/init</code>; tracks B and C, re-run <code>/plan</code>.</li>
+    <li><strong>A wrong interpreter, test command or hook:</strong> re-run <code>/prepare</code> — don't edit the environment block by hand.</li>
+  </ul>
+
+  <h2 id="cheat-sheet">8. Cheat sheet</h2>
+  <h3>Commands</h3>
+  <p><a href="#tabela-12">Table 12</a> lists the commands you type in Claude Code:</p>
+  <div class="tabela-bloco" id="tabela-12">
+    <p class="legenda"><b>Table 12 ·</b> Commands</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 45%">Type in Claude Code</th><th>Does</th></tr></thead>
+      <tbody>
+        <tr><td><code>/bc-harness-py:init</code></td><td>Shows the <code>/init</code> chain's status and runs its next step (one per run)</td></tr>
+        <tr><td><code>/bc-harness-py:init:&lt;step&gt;</code></td><td>Runs one step directly: <code>project-description</code>, <code>user-stories</code>, <code>database-schema</code> or <code>project-phases</code></td></tr>
+        <tr><td><code>/bc-harness-py:plan "&lt;change&gt;"</code></td><td>Spec, plan and <code>PHASES.md</code> for one change; asks the appetite</td></tr>
+        <tr><td><code>/bc-harness-py:prepare [--check] [--plan &lt;file&gt;]</code></td><td>Audit, approved fixes, environment, dry run, verdict; <code>--check</code> audits only (writes and runs nothing); <code>--plan</code> picks the plan to dry-run</td></tr>
+        <tr><td><code>/bc-harness-py:ai-context</code></td><td>Documents the code (<code>--adopt</code> keeps hand-written rules; <code>--overwrite</code> discards hand edits; <code>+id</code> / <code>-id</code> pick files)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>ralph options</h3>
+  <p><a href="#tabela-13">Table 13</a> lists ralph's options:</p>
+  <div class="tabela-bloco" id="tabela-13">
+    <p class="legenda"><b>Table 13 ·</b> ralph options</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 37%">Option</th><th>Effect</th></tr></thead>
+      <tbody>
+        <tr><td><code>--step</code></td><td>Run the next pending phase, then stop</td></tr>
+        <tr><td><code>--input &lt;file&gt;</code></td><td>The plan to run: <code>.spec/init/project-phases.md</code> or a feature's <code>PHASES.md</code></td></tr>
+        <tr><td><code>--dry-run</code></td><td>Split the plan and write the prompts; run nothing</td></tr>
+        <tr><td><code>--no-git</code></td><td>Never run git (no commits); back up the folder yourself</td></tr>
+        <tr><td><code>--verify auto|always|off</code></td><td>Gate 3, the verifier: auto (the default) skips it only after a clean first attempt of a phase that never failed; <code>--no-verify</code> = off</td></tr>
+        <tr><td><code>--verify-access shell|read-only</code></td><td>What the verifier may use: a shell for quick checks (the default), or only file reading</td></tr>
+        <tr><td><code>--engine-timeout MINUTES</code></td><td>Stop a session that runs longer than this (default 120)</td></tr>
+        <tr><td><code>--appetite-cost CAP</code></td><td>Cap the cost of the plan: dollars (<code>5</code>, <code>$5</code>), or tokens with <code>--appetite-cost-unit tokens</code> or a <code>k</code>/<code>M</code> suffix (<code>20M</code>). Without it, ralph only reports the cost</td></tr>
+        <tr><td><code>--baseline auto|off</code></td><td>Gate 2 baseline: tests that already fail before phase 1 do not fail a phase (auto, the default)</td></tr>
+        <tr><td><code>--scope-check warn|deny|off</code></td><td>After each phase, warn about protected or out-of-area changes (warn, the default); deny also blocks the agent's edits of protected files such as <code>.env</code> while the sessions run (shell commands are not checked)</td></tr>
+        <tr><td><code>--progress tasks|tools|off</code></td><td>How much to show while a phase runs</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3>Files</h3>
+  <p><a href="#tabela-14">Table 14</a> lists the files and folders the harness uses:</p>
+  <div class="tabela-bloco" id="tabela-14">
+    <p class="legenda"><b>Table 14 ·</b> Files</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 38%">Where</th><th>What</th></tr></thead>
+      <tbody>
+        <tr><td><code>.spec/init/</code></td><td>The <code>/init</code> chain: description, stories, schema, phase plan (track A)</td></tr>
+        <tr><td><code>.spec/features/&lt;slug&gt;/</code></td><td>One change: <code>SPEC.md</code>, <code>PLAN.md</code>, <code>PHASES.md</code> (tracks B and C)</td></tr>
+        <tr><td><code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/</code></td><td>What every agent reads about the project; the environment block from <code>/prepare</code> lives in <code>AGENTS.md</code> or <code>CLAUDE.md</code></td></tr>
+        <tr><td><code>.claude/</code></td><td>The project's test-runner subagent and format hook, from <code>/prepare</code></td></tr>
+        <tr><td><code>.phases/</code></td><td>ralph's working folder: split phases, prompts, logs, progress. ralph keeps it out of git (<code>.git/info/exclude</code>)</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="links">Links and references</h2>
+  <ul class="links">
+    <li><p><a href="https://www.python.org">python.org</a>: where to get Python 3.12 or newer (chapter 2).</p><span class="url">www.python.org</span></li>
+    <li><p><a href="https://git-scm.com">git-scm.com</a>: where to get Git, and Git Bash on Windows (chapter 2).</p><span class="url">git-scm.com</span></li>
+    <li><p><a href="https://github.com/coderivy-ai/bc-harness-py">coderivy-ai/bc-harness-py</a>: the plugin&#x27;s GitHub repository; private, it needs read access (chapter 2).</p><span class="url">github.com/coderivy-ai/bc-harness-py</span></li>
+    <li><p><a href="https://conteudo.ceia.digital/relatorioestrategico">IA Generativa no Desenvolvimento de Software</a>: the CEIA-UFG strategic report behind the invisible stack (chapter 1).</p><span class="url">conteudo.ceia.digital/relatorioestrategico</span></li>
+  </ul>
+</article>
+<script src="documento.js"></script>
+</body>
+</html>

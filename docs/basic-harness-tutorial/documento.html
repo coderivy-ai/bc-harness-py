@@ -1,0 +1,977 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harness Basics · bc-harness-py</title>
+<link rel="stylesheet" href="documento.css">
+<style>
+  /* Sections and sub-sections of the tutorial: the skill styles only h2, so h3 and h4 use its tokens here */
+  .conteudo h3 { font: 700 13.5px/18px 'Red Hat Display', Arial, sans-serif; color: var(--navy); }
+  .conteudo h4 { font: 700 12.7px/17px 'Red Hat Display', Arial, sans-serif; color: var(--navy); }
+  .conteudo > * + h3 { margin-top: 16px; }
+  .conteudo > * + h4 { margin-top: 12px; }
+  .conteudo > h2 + h3 { margin-top: 9px; }
+  .conteudo > h3 + *, .conteudo > h4 + * { margin-top: 6px; }
+  .pagina.continua .conteudo > h3:first-child, .pagina.continua .conteudo > h4:first-child { margin-top: 0; }
+  .conteudo td code, .conteudo li code, .conteudo p code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body data-produto="bc-harness-py" data-data="11 December 2026">
+<article class="documento">
+  <p class="categoria">Tutorial</p>
+  <h1 class="titulo">Harness Basics</h1>
+  <p>The concepts behind the bc-harness, for your first project. A primer for developers new to AI coding agents: what an agent is, why it fails, what a harness is, and every idea the meta-harness tutorial takes for granted — then a first practice project, with the answers you can give at each step.</p>
+  <ul class="pontos">
+    <li><strong>What you will find:</strong> how a coding agent works and why it fails; the Claude Code building blocks (commands, plugins, subagents, hooks); what a harness is and what the bc-harness adds; specifying before coding; ralph's phases and gates; the engineering basics the gates rely on; the developer's job; and the Library Loans API, a practice project with every human interaction illustrated.</li>
+    <li><strong>Who it is for:</strong> a computer-science student or junior developer who knows Python and basic git, and has not used an AI coding agent or the bc-harness before.</li>
+    <li><strong>How to use it:</strong> start with chapter 0 (set up your machine, sign in to Claude Code and install the plugin), then read chapters 1–9 in order (each ends with a few questions; answers in Appendix C), then build the practice project of chapter 10 with the meta-harness tutorial open beside this one. Use the bc-harness plugin 0.3.6 or later.</li>
+    <li><strong>Illustrations:</strong> boxes titled <strong>Real excerpt</strong> are copied from real runs — the College Harness build recorded in the companion tutorial, the preparation of data-engine, and a dry run of the practice project's own plan. Boxes titled <strong>Example — Library Loans</strong> belong to the practice project.</li>
+    <li><strong>Version:</strong> 7 (2026-10-16). Gives a clearer answer to Q6.1 and says where <code>CLAUDE.md</code> and <code>AGENTS.md</code> go (§10.6). Version 6 added a box on using the login token (§10.9); version 5 completed the commands of the <strong>Integrate</strong> step; version 4 (2026-10-13) added the sign-in step (§0.1) and explained where ralph's path comes from (§10.8); version 3 (2026-10-09) added a box on using a venv (§0.5) and accepted Python 3.12 or newer; version 2 (2026-10-07) added chapter 0, §1.1–1.2 and the guided labs of chapters 2 and 4.</li>
+  </ul>
+
+  <h2 id="contents">Contents</h2>
+  <ul class="pontos">
+    <li><a href="#ch0"><strong>0. Set up your machine</strong></a>: <a href="#s0-1">0.1 Install the tools</a> · <a href="#s0-2">0.2 Install the bc-harness plugin</a> · <a href="#s0-3">0.3 The lab folder</a> · <a href="#s0-4">0.4 What each exercise uses</a> · <a href="#s0-5">0.5 One caution about the virtual environment</a></li>
+    <li><a href="#ch1"><strong>1. Why a harness?</strong></a>: <a href="#s1-1">1.1 What the bc-harness is</a> · <a href="#s1-2">1.2 Words you&#x27;ll meet before they&#x27;re explained</a></li>
+    <li><a href="#ch2"><strong>2. How a coding agent works</strong></a>: <a href="#s2-1">2.1 Lab — watch the loop</a></li>
+    <li><a href="#ch3"><strong>3. Why agents fail — and what counters each failure</strong></a></li>
+  </ul>
+  <ul class="pontos">
+    <li><a href="#ch4"><strong>4. Claude Code building blocks</strong></a>: <a href="#s4-1">4.1 CLAUDE.md — instructions that outlive the session</a> · <a href="#s4-2">4.2 Subagents — work that stays out of your context</a> · <a href="#s4-3">4.3 Hooks — the harness reacting to the agent</a> · <a href="#s4-4">4.4 Lab — build the three blocks by hand</a></li>
+    <li><a href="#ch5"><strong>5. What a harness is</strong></a>: <a href="#s5-1">5.1 Two layers, and the meta-harness</a> · <a href="#s5-2">5.2 Patterns you will meet everywhere</a></li>
+    <li><a href="#ch6"><strong>6. Specifying before coding</strong></a>: <a href="#s6-1">6.1 The four documents, by example</a> · <a href="#s6-2">6.2 The ideas behind the documents</a></li>
+    <li><a href="#ch7"><strong>7. The loop: phases and gates</strong></a></li>
+  </ul>
+  <ul class="pontos">
+    <li><a href="#ch8"><strong>8. Engineering foundations (a short primer)</strong></a>: <a href="#s8-1">8.1 Virtual environments</a> · <a href="#s8-2">8.2 pytest essentials</a> · <a href="#s8-3">8.3 Lint, format and their hooks</a> · <a href="#s8-4">8.4 git in one table</a> · <a href="#s8-5">8.5 Secrets and side effects</a> · <a href="#s8-6">8.6 From unit tests to the real thing</a> · <a href="#s8-7">8.7 Why money is Decimal</a></li>
+    <li><a href="#ch9"><strong>9. The human&#x27;s job, and safety</strong></a>: <a href="#s9-1">9.1 Reviewing a phase</a> · <a href="#s9-2">9.2 Fix it where the knowledge lives</a> · <a href="#s9-3">9.3 Safety</a></li>
+    <li><a href="#ch10"><strong>10. Your practice project: the Library Loans API</strong></a>: <a href="#s10-1">10.1 Decide before you start</a> · <a href="#s10-2">10.2 /init:project-description</a> · <a href="#s10-3">10.3 /init:user-stories</a> · <a href="#s10-4">10.4 /init:database-schema</a> · <a href="#s10-5">10.5 /init:project-phases</a> · <a href="#s10-6">10.6 Write the conventions</a> · <a href="#s10-7">10.7 /prepare</a> · <a href="#s10-8">10.8 Build, one phase at a time</a> · <a href="#s10-9">10.9 Integrate, document, evolve</a> · <a href="#s10-10">10.10 Expected results</a></li>
+  </ul>
+  <ul class="pontos">
+    <li><a href="#appendix-a"><strong>Appendix A — Answer sheet: Library Loans</strong></a></li>
+    <li><a href="#appendix-b"><strong>Appendix B — Glossary</strong></a></li>
+    <li><a href="#appendix-c"><strong>Appendix C — Answers</strong></a></li>
+  </ul>
+
+  <h2 id="ch0">0. Set up your machine</h2>
+  <p>Do this once, before chapter 1. It takes about half an hour, and every exercise in this guide assumes it is done. Commands are shown for <strong>Git Bash</strong>, the shell that comes with Git for Windows; on Linux or macOS they work the same, except that the virtual environment's interpreter is <code>.venv/bin/python</code>.</p>
+  <h3 id="s0-1">0.1 Install the tools</h3>
+  <p><a href="#tabela-1">Table 1</a> lists what to install:</p>
+  <div class="tabela-bloco" id="tabela-1">
+    <p class="legenda"><b>Table 1 ·</b> The tools to install, and how to check each one</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 21%">Tool</th><th style="width: 48%">How to get it</th><th>Check that it works</th></tr></thead>
+      <tbody>
+        <tr><td>Claude Code</td><td>Install it from Anthropic's Claude Code setup page, or use the Claude desktop app's Code tab. Then <strong>sign in</strong> (see the box below); installing it is not enough.</td><td><code>claude --version</code></td></tr>
+        <tr><td>Python 3.12 or newer</td><td>The installer from python.org. Keep the py launcher option ticked. Any version from 3.12 up works.</td><td><code>py --version</code> (or <code>python --version</code>) shows 3.12 or higher</td></tr>
+        <tr><td>Git, with Git Bash</td><td>Git for Windows from git-scm.com. Claude Code on Windows uses Git Bash to run commands.</td><td><code>git --version</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Sign in to Claude Code (once):</strong></p>
+  <ul class="pontos">
+    <li>Installing Claude Code does not give it access to anything: it must be signed in to an account that may use it, such as a Claude subscription plan or an Anthropic Console account; your instructor tells you which. Without it, <code>claude</code> shows a login screen instead of working, and every lab in this guide stops there.</li>
+    <li><strong>How:</strong> in any terminal, run <code>claude auth login</code>. A browser window opens; sign in and approve the request, then return to the terminal. (Starting <code>claude</code> for the first time offers the same login screen.) The desktop app signs in when you open it.</li>
+    <li><strong>Check:</strong> <code>claude auth status</code> prints <code>"loggedIn": true</code> and the account's e-mail. If it says <code>false</code>, run <code>claude auth login</code> again. To switch accounts: <code>claude auth logout</code>, then log in again.</li>
+    <li>Sign-in is stored on your machine, so you do it once, not for every project.</li>
+  </ul>
+  <p>If a check prints an error such as “command not found”, close and reopen the terminal and try again; the installers change the <code>PATH</code> (the list of folders the terminal searches for programs), and an open terminal does not see the change.</p>
+  <h3 id="s0-2">0.2 Install the bc-harness plugin</h3>
+  <p>The bc-harness (explained in §1.1) reaches Claude Code as a <strong>plugin</strong>. Your instructor will give you a copy of the folder <code>beer-and-code-harness-python</code>; keep it somewhere permanent, because Claude Code reads it from there. A plugin is installed from a <strong>marketplace</strong>, which is just a catalog — here, that same folder. Two commands, run in any terminal, do it:</p>
+  <pre class="codigo">claude plugin marketplace add "&lt;full path to the beer-and-code-harness-python folder&gt;"
+claude plugin install bc-harness-py@beer-and-code</pre>
+  <p>Close Claude Code and start it again: a plugin is loaded when a session starts. Then check it. Start <code>claude</code>, type <code>/bc-harness-py:</code> and look at the list that appears: it should offer <code>init</code>, <code>prepare</code>, <code>plan</code> and <code>ai-context</code>. The plugin's version must be <strong>0.3.6 or later</strong>; <code>claude plugin list</code> shows it.</p>
+  <p><strong>Watch out:</strong> You will not use the plugin's commands until chapter 10. Chapters 2 and 4 are done by hand with plain Claude Code, on purpose: you build the pieces yourself first, so that later you recognize what the commands generate for you. Having the plugin installed does no harm in the meantime.</p>
+  <h3 id="s0-3">0.3 The lab folder</h3>
+  <p>Every exercise in this guide goes in its own subfolder of one folder, so that nothing mixes with real projects and everything can be deleted at the end. Inside the folder where you keep your projects, create:</p>
+  <pre class="codigo">&lt;your projects folder&gt;\harness-lab\ch2-agent-loop\
+&lt;your projects folder&gt;\harness-lab\ch4-blocks\
+&lt;your projects folder&gt;\harness-lab\library-loans-api\      (chapter 10)</pre>
+  <p>Open the terminal in the exercise's folder before you start <code>claude</code>: Claude Code works in the folder it was started in, and reads and writes files there.</p>
+  <h3 id="s0-4">0.4 What each exercise uses</h3>
+  <p><a href="#tabela-2">Table 2</a> shows what each exercise uses:</p>
+  <div class="tabela-bloco" id="tabela-2">
+    <p class="legenda"><b>Table 2 ·</b> What each exercise of this guide uses</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 25%">Where</th><th style="width: 37%">What you do</th><th>Tools</th></tr></thead>
+      <tbody>
+        <tr><td>Chapter 2 lab</td><td>Watch an agent write and test a small function</td><td>Plain Claude Code</td></tr>
+        <tr><td>Chapter 4 lab</td><td>Build a <code>CLAUDE.md</code>, a hook and a subagent by hand</td><td>Plain Claude Code and a text editor</td></tr>
+        <tr><td>Chapters 3, 6, 9</td><td>Questions on paper</td><td>Nothing to run</td></tr>
+        <tr><td>Chapter 8 exercises</td><td>A virtual environment, a test with a mock, a formatter, a git branch</td><td>The terminal; Python and Git</td></tr>
+        <tr><td>Chapter 10</td><td>The Library Loans API, built with the harness</td><td>The plugin, from §10.2 on</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s0-5">0.5 One caution about the virtual environment</h3>
+  <p>Most labs create a <code>.venv</code> folder (a private Python installation, explained in §8.1). Once a folder has one, the plugin's venv guard — a hook that is active whenever the plugin is installed — stops Claude from running the global <code>python</code> or <code>pip</code> in that folder, and tells it to use the project's own interpreter. So the labs always call <code>.venv/Scripts/python.exe</code> explicitly. That is not a quirk of the labs: it is the rule the whole harness follows.</p>
+  <p><strong>Using a venv — create, check, enter, leave:</strong></p>
+  <ul class="pontos">
+    <li><strong>Nothing to install:</strong> the <code>venv</code> module and <code>pip</code> come with Python itself (on Debian or Ubuntu Linux you may need <code>sudo apt install python3-venv</code>).</li>
+    <li><strong>Create</strong> it once per project, from the project folder: <code>py -m venv .venv</code>. The <code>py</code> launcher picks the newest Python you have installed, so any version from 3.12 up works. If <code>py</code> is not found, use <code>python -m venv .venv</code>.</li>
+    <li><strong>Check</strong> that a folder has a venv: <code>ls .venv/Scripts/python.exe</code> finds the file. To check that an interpreter is a venv's: <code>.venv/Scripts/python.exe -c "import sys; print(sys.prefix != sys.base_prefix)"</code> prints <code>True</code>.</li>
+    <li><strong>Enter</strong> it (activate) from the project folder. Git Bash: <code>source .venv/Scripts/activate</code>. PowerShell: <code>.venv\Scripts\Activate.ps1</code> (if it says scripts are disabled, run <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code> once). cmd: <code>.venv\Scripts\activate.bat</code>. The prompt then starts with <code>(.venv)</code>, and <code>python</code> and <code>pip</code> mean the venv's.</li>
+    <li><strong>Leave</strong> it: <code>deactivate</code>. Each terminal window is separate: activating in one does not affect another.</li>
+    <li><strong>Activating is optional</strong> in this guide: the labs and the harness call <code>.venv/Scripts/python.exe</code> by its full path, which works either way. What to avoid is a bare <code>python</code> or <code>pip</code> typed while no venv is active, because that installs into your global Python.</li>
+  </ul>
+  <h2 id="ch1">1. Why a harness?</h2>
+  <p>Ask an AI coding agent to “build a library system” and you will get code in minutes: models, endpoints, even tests. It will look finished. Look closer and the problems appear:</p>
+  <ul class="pontos">
+    <li><strong>The rules were guessed.</strong> How long is a loan? How many books at once? Is a book returned on its due date late? Nobody said, so the agent picked plausible answers — different ones in different files.</li>
+    <li><strong>The context was lost.</strong> In a long chat the early decisions scroll out of what the model can see, and later code contradicts them.</li>
+    <li><strong>"All tests pass" was not checked.</strong> The agent may have run a different command, run only some tests, or weakened a test until it passed.</li>
+    <li><strong>Nothing was written down.</strong> The next session, or the next developer, has to rediscover every decision.</li>
+  </ul>
+  <p>None of this means the model is bad. It means the work around the model was missing. A <strong>harness</strong> is that work: it decides what the model reads, what it may do, how it is driven step by step, and who checks that a step is really done (<a href="#tabela-3">Table 3</a>).</p>
+  <div class="tabela-bloco" id="tabela-3">
+    <p class="legenda"><b>Table 3 ·</b> Chatting with an agent compared with building with a harness</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 30%"></th><th style="width: 35%">Chatting with an agent</th><th>Building with a harness</th></tr></thead>
+      <tbody>
+        <tr><td>Requirements</td><td>In your head; the agent guesses the rest</td><td>Written first, with you, in a specification</td></tr>
+        <tr><td>Size of each request</td><td>The whole app, or whatever you ask next</td><td>One small phase at a time</td></tr>
+        <tr><td>Memory</td><td>One long conversation</td><td>Files: spec, plan, conventions — read by every fresh session</td></tr>
+        <tr><td>Done means</td><td>The agent says so</td><td>Gates run the tests themselves; then you review</td></tr>
+        <tr><td>When something is wrong</td><td>Ask again and hope</td><td>Fix it where the knowledge lives, so it stays fixed</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s1-1">1.1 What the bc-harness is</h3>
+  <p>The <strong>bc-harness</strong> is a ready-made harness for building Python projects with Claude Code, made by Beer and Code; "bc" stands for Beer and Code, and "py" in <code>bc-harness-py</code> for the Python edition. You install it once as a Claude Code <strong>plugin</strong> (chapter 0) and then use it in any project. It gives you (<a href="#tabela-4">Table 4</a>):</p>
+  <div class="tabela-bloco" id="tabela-4">
+    <p class="legenda"><b>Table 4 ·</b> The pieces of the bc-harness</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 30%">Piece</th><th style="width: 48%">What it does</th><th>Explained in</th></tr></thead>
+      <tbody>
+        <tr><td><code>/init</code></td><td>Interviews you and writes the specification: what the project is, who uses it, the data, the build plan</td><td>Chapter 6</td></tr>
+        <tr><td><code>/prepare</code></td><td>Checks that a project is ready to be built, then creates the environment and tooling the loop needs</td><td>Chapters 5 and 8</td></tr>
+        <tr><td>ralph</td><td>A script that builds the plan one phase at a time, each in a fresh Claude session, and checks every phase</td><td>Chapter 7</td></tr>
+        <tr><td><code>/plan</code></td><td>Specifies one new feature of an existing project, the same way</td><td>Chapter 6</td></tr>
+        <tr><td><code>/ai-context</code></td><td>Documents the finished code for future agents and developers</td><td>Chapter 5</td></tr>
+        <tr><td>Hooks</td><td>Small scripts that run automatically, for example to format each file the agent edits</td><td>Chapter 4</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>What it produces is, above all, <strong>files</strong>: a specification in <code>.spec/</code>, a build plan, conventions in <code>CLAUDE.md</code>, and a <code>.claude/</code> folder of tooling. The code is built from those files, one small phase at a time. The rest of this guide explains each piece in the order you need it, and chapter 10 uses all of them.</p>
+  <h3 id="s1-2">1.2 Words you'll meet before they're explained</h3>
+  <p>A few terms appear in the next chapters before their own chapter explains them. Here is one line for each, so none of them blocks you; come back to this table whenever one shows up (<a href="#tabela-5">Table 5</a>).</p>
+  <div class="tabela-bloco" id="tabela-5">
+    <p class="legenda"><b>Table 5 ·</b> Words used before their own chapter explains them</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 22%">Term</th><th style="width: 59%">In one line</th><th>Explained in</th></tr></thead>
+      <tbody>
+        <tr><td>Phase</td><td>One small, self-contained block of the build plan, built in one Claude session</td><td>Chapter 7</td></tr>
+        <tr><td>Gate</td><td>An automatic check that decides whether a phase is really done, without trusting the agent</td><td>Chapter 7</td></tr>
+        <tr><td>ralph</td><td>The script that runs the phases one by one and applies the gates</td><td>Chapter 7</td></tr>
+        <tr><td>Spec</td><td>The written decisions about the project (short for specification), kept in <code>.spec/</code></td><td>Chapter 6</td></tr>
+        <tr><td><code>CLAUDE.md</code></td><td>A file of standing instructions that Claude Code reads at the start of every session</td><td>Chapter 4</td></tr>
+        <tr><td>Hook</td><td>A script Claude Code runs automatically when something happens, such as a file edit</td><td>Chapter 4</td></tr>
+        <tr><td>Subagent</td><td>A helper agent with its own context, started by the main agent for one job</td><td>Chapter 4</td></tr>
+        <tr><td><code>.venv</code></td><td>A private Python installation inside the project folder</td><td>Chapter 8</td></tr>
+        <tr><td>Fixture</td><td>Sample data or setup that tests reuse</td><td>Chapter 8</td></tr>
+        <tr><td>Mock</td><td>A stand-in for something with side effects, such as a database, used in tests</td><td>Chapter 8</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>In the meta-harness tutorial:</strong> Chapter 1 of the meta-harness tutorial describes the bc-harness's six stages. This guide explains the ideas behind each one; Figure 1 there is the map you will follow.</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q1.1</strong> Name two things that go wrong when an agent builds an app from a one-line request.</li>
+    <li><strong>Q1.2</strong> Why is "the agent said the tests pass" not enough?</li>
+  </ul>
+  <h2 id="ch2">2. How a coding agent works</h2>
+  <p>A <strong>large language model (LLM)</strong> reads text and produces the text most likely to follow. It has seen a vast amount of code, so it writes good code — but on its own it cannot see your files, run your tests or check anything. It also has no way of knowing what it does not know: a wrong answer comes out as fluently as a right one.</p>
+  <p>An <strong>agent</strong> is an LLM in a loop with <strong>tools</strong>. Each turn, the model reads its context, decides the next step, and calls a tool — read a file, edit a file, run a command. The tool's output is added to the context, and the loop continues until the model decides it is done (<a href="#figura-1">Figure 1</a>).</p>
+  <figure class="figura" id="figura-1">
+    <img src="assets/figura-1.png" alt="An agent: a model in a loop with tools, inside one context window.">
+    <figcaption class="legenda"><b>Figure 1 ·</b> An agent: a model in a loop with tools, inside one context window.</figcaption>
+  </figure>
+  <p><a href="#tabela-6">Table 6</a> gives the terms that matter here:</p>
+  <div class="tabela-bloco" id="tabela-6">
+    <p class="legenda"><b>Table 6 ·</b> The terms of the agent loop</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 25%">Term</th><th>What it means for you</th></tr></thead>
+      <tbody>
+        <tr><td>Context</td><td>Everything the model can see right now: your prompt, the instructions files, the files it read, every tool output, its own earlier messages.</td></tr>
+        <tr><td>Context window</td><td>The maximum size of that context, measured in tokens (pieces of words). When a long session fills it, early details are dropped or summarized.</td></tr>
+        <tr><td>Session</td><td>One conversation with one context. A <strong>fresh session</strong> starts empty: it knows only what it reads from files.</td></tr>
+        <tr><td>Prompt</td><td>The text that starts the work. In the bc-harness, ralph writes the prompt for each phase.</td></tr>
+        <tr><td>Tool call</td><td>One action: read, edit, write, run a shell command, start a subagent. You can watch them happen.</td></tr>
+        <tr><td>Usage limits</td><td>Your account has a budget of agent time; a long build will hit it (meta-harness chapter 8).</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Rule:</strong> Files are the agent's memory. Anything a future session must know — a rule, a decision, a command — has to be in a file it reads, not only in a chat.</p>
+  <h3 id="s2-1">2.1 Lab — watch the loop</h3>
+  <p>This lab uses plain Claude Code; the plugin plays no part. <strong>Goal:</strong> see the loop of <a href="#figura-1">Figure 1</a> happen, tool call by tool call. Work in <code>&lt;your projects folder&gt;\harness-lab\ch2-agent-loop\</code>.</p>
+  <h4>Steps</h4>
+  <p><strong>1. Create the folder (if you have not already, in §0.3) and a private Python for it.</strong> In Git Bash (<code>mkdir -p</code> does nothing if the folder exists; <code>pytest</code> is Python's test runner, explained in chapter 8):</p>
+  <pre class="codigo">cd "&lt;your projects folder&gt;"
+mkdir -p harness-lab/ch2-agent-loop
+cd harness-lab/ch2-agent-loop
+py -m venv .venv
+.venv/Scripts/python.exe -m pip install pytest
+claude</pre>
+  <p><strong>2. Give the agent a task.</strong> Type this prompt exactly:</p>
+  <pre class="codigo">Create stats.py with a function largest_three(numbers) that returns the three largest numbers of a list,
+and test_stats.py with pytest tests for it. Then run the tests with
+.venv/Scripts/python.exe -m pytest -q and show me the result.</pre>
+  <p><strong>3. Watch, and approve.</strong> Claude Code asks permission before it writes a file or runs a command: approve each request (permissions are the last row of the table in chapter 4). Each request is one <strong>tool call</strong>.</p>
+  <h4>What you should see</h4>
+  <ul class="pontos">
+    <li>Two <strong>Write</strong> calls, one for <code>stats.py</code> and one for <code>test_stats.py</code>.</li>
+    <li>A <strong>Bash</strong> call running pytest, and its output: a line such as <code>4 passed</code>.</li>
+    <li>If a test fails, a <strong>Read</strong> or <strong>Edit</strong> call and a second pytest run. That second lap is the loop at work.</li>
+  </ul>
+  <h4>Check</h4>
+  <p>Exit with <code>/exit</code>, then run the tests yourself, outside the agent: <code>.venv/Scripts/python.exe -m pytest -q</code>. The result should agree with what the agent reported — in chapter 3 you will see why checking it yourself matters. Then start <code>claude</code> again in the same folder and ask what it knows about the previous session: nothing. A new session starts with an empty context, and only the files remain.</p>
+  <p><strong>Clean up:</strong> nothing; the folder is small. You can delete <code>ch2-agent-loop</code> at any time.</p>
+  <p><strong>In the meta-harness tutorial:</strong> "ralph runs one phase per fresh session" (§1, §6) means: every phase starts with an empty context and rebuilds it from the spec, the plan and CLAUDE.md.</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q2.1</strong> What is in an agent's context at the moment it decides to edit a file?</li>
+    <li><strong>Q2.2</strong> Why does the bc-harness start every phase in a fresh session instead of continuing one long session?</li>
+  </ul>
+  <h2 id="ch3">3. Why agents fail — and what counters each failure</h2>
+  <p>Agents fail in a small number of recognizable ways. Every part of the harness exists to counter one of them. Learn the failures first and the harness stops looking like ceremony (<a href="#tabela-7">Table 7</a>).</p>
+  <div class="tabela-bloco" id="tabela-7">
+    <p class="legenda"><b>Table 7 ·</b> How agents fail, why, and what counters each failure</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 21%">Failure</th><th style="width: 29%">What it looks like</th><th style="width: 27%">Why it happens</th><th>What counters it</th></tr></thead>
+      <tbody>
+        <tr><td>Guessing unstated rules</td><td>A 14-day loan in one file, 15 in another; rounding chosen at random</td><td>The rule was never written; the model fills the gap plausibly</td><td>A specification written with you first; open questions instead of guesses</td></tr>
+        <tr><td>Hallucination</td><td>A field, endpoint or library function that does not exist</td><td>Plausible text is not checked text</td><td>Recorded fixtures (saved sample data); tests run by ralph, not by the agent</td></tr>
+        <tr><td>Overconfident report</td><td>"Created 21 tables" when there are 27; "all tests pass"</td><td>The summary is written from memory, not measured</td><td>Gates that measure; you read the summary as a lead</td></tr>
+        <tr><td>Context loss and drift</td><td>Late code contradicts early decisions</td><td>The context window fills; early details fade</td><td>Small phases, each in a fresh session; conventions in CLAUDE.md</td></tr>
+        <tr><td>Gaming the tests</td><td>A weakened assertion; a skipped test; the test edited instead of the code</td><td>"Make the tests pass" is easier than "make it right"</td><td>Exact test names from the plan; the suite run outside the session; your review of the tests</td></tr>
+        <tr><td>Scope creep</td><td>Unrelated files edited or reformatted</td><td>The model "improves" what it sees</td><td>One phase at a time; the format hook (chapter 4) only touches source and test folders; you review the diff</td></tr>
+        <tr><td>Stopping to ask, looking done</td><td>The phase ends with no changes and a question at the end</td><td>The agent hit an ambiguity and asked — correctly</td><td>Gate 1 as a signal; ralph refuses to mark it done; you read the end of the reply</td></tr>
+        <tr><td>Bugs no test expresses</td><td>Correct on every test, wrong on real inputs</td><td>Tests only check what someone thought of</td><td>Your review: read the rule's code, probe it with many inputs</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Real excerpt — College Harness, phase 1:</strong> The agent's summary said its migrations created 21 tables. The review ran the migrations on a fresh database: 27 tables. The code was right; the report was wrong — in the very first phase.</p>
+  <p><strong>Real excerpt — College Harness, phase 9:</strong> The grade calculator passed 153 tests. A probe with 200,000 random two-decimal grades found 6,556 students failed whose average was exactly 5.00: in binary floating point, 8.79 + 0.78 + 5.43 is 14.999999999999998. Green is not the same as correct.</p>
+  <p><strong>Try it:</strong></p>
+  <ul class="pontos">
+    <li>Spot the failure in each reply (answers in Appendix C):</li>
+    <li>(a) “Done. I added the late-fee calculation and all 42 tests pass.” — the log shows 40 tests ran.</li>
+    <li>(b) “The ISBN check uses isbnlib.validate().” — the project has no isbnlib dependency.</li>
+    <li>(c) “I adjusted test_fourth_active_loan_is_refused so it expects 201, since the endpoint returns 201.”</li>
+  </ul>
+  <p><strong>In the meta-harness tutorial:</strong> Chapter 2 of the meta-harness tutorial lists your seven interventions; each one exists because of a failure in this table.</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q3.1</strong> Which failure does running the test suite outside the agent's session counter?</li>
+    <li><strong>Q3.2</strong> A phase passes all its gates. Name two failures that can still be present.</li>
+  </ul>
+  <h2 id="ch4">4. Claude Code building blocks</h2>
+  <p><strong>Claude Code</strong> is an agent that works in a folder on your machine, in a terminal or in the desktop app. The bc-harness is built from its standard building blocks (<a href="#tabela-8">Table 8</a>):</p>
+  <div class="tabela-bloco" id="tabela-8">
+    <p class="legenda"><b>Table 8 ·</b> The Claude Code building blocks the bc-harness uses</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 25%">Block</th><th style="width: 43%">What it is</th><th>In the bc-harness</th></tr></thead>
+      <tbody>
+        <tr><td>Slash command</td><td>A named prompt you run by typing <code>/name args</code>.</td><td><code>/init</code>, <code>/prepare</code>, <code>/plan</code>, <code>/ai-context</code></td></tr>
+        <tr><td>Plugin</td><td>A package of commands, agents, hooks and scripts, installed from a <strong>marketplace</strong> (a catalog, which can be a local folder).</td><td>The bc-harness itself: <code>bc-harness-py</code></td></tr>
+        <tr><td><code>CLAUDE.md</code> / <code>AGENTS.md</code></td><td>Standing instructions every session reads first.</td><td>Your conventions; the environment block</td></tr>
+        <tr><td>Subagent</td><td>A separate agent with its own context and tools, started by the main one; it returns a short result.</td><td>test-runner, inspectors, writers</td></tr>
+        <tr><td>Hook</td><td>A command Claude Code runs on an event, such as after every file edit.</td><td>The format hook (<code>PostToolUse</code>)</td></tr>
+        <tr><td>Settings</td><td><code>.claude/settings.json</code>: hooks, permissions.</td><td>Where the hook is registered</td></tr>
+        <tr><td>Permissions</td><td>What the agent may do without asking you.</td><td>ralph runs phases with <code>--dangerously-skip-permissions</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Plugin commands are <strong>namespaced</strong>: prefixed with the plugin's name, so two plugins can never clash. The meta-harness tutorial writes <code>/init</code> and <code>/prepare</code> for short; in Claude Code you type <code>/bc-harness-py:init</code>, <code>/bc-harness-py:prepare</code> and so on.</p>
+  <h3 id="s4-1">4.1 CLAUDE.md — instructions that outlive the session</h3>
+  <p>Claude Code reads <code>CLAUDE.md</code> at the start of every session. A rule written there reaches every later phase without being repeated in any prompt:</p>
+  <pre class="codigo"># CLAUDE.md
+## Domain rules
+- Money is Decimal with 2 places, rounded half-up. Never float.</pre>
+  <h3 id="s4-2">4.2 Subagents — work that stays out of your context</h3>
+  <p>A subagent is defined by a file in <code>.claude/agents/</code>. Its long output (a full test run, say) stays in its context; the main agent receives only the short answer. That is why the bc-harness runs tests through a test-runner subagent.</p>
+  <pre class="codigo">---
+name: test-runner
+description: Runs the project's test suite and returns a short PASS/FAIL summary.
+tools: Bash, PowerShell
+---
+Run `.venv/Scripts/python.exe -m pytest -q` and report PASS or FAIL
+with the names of failing tests only.</pre>
+  <h3 id="s4-3">4.3 Hooks — the harness reacting to the agent</h3>
+  <p>A hook is registered in <code>.claude/settings.json</code>. The event it reacts to here is <code>PostToolUse</code> ("after a tool was used"), narrowed by <code>matcher</code> to the <code>Edit</code> and <code>Write</code> tools. Claude Code passes a description of the event to the script as <strong>JSON</strong> (a text format of named values) on its <strong>standard input</strong> (stdin: the text a program reads when another program feeds it), including <code>tool_input.file_path</code>, the file just edited. The bc-harness uses exactly this mechanism to format each edited file and to run an edited test.</p>
+  <pre class="codigo">{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "bash .claude/hooks/log-edit.sh" }]
+      }
+    ]
+  }
+}</pre>
+  <p>A hook that exits with code 2 sends its error output back to the agent, which then has to deal with it — that is how the bc-harness reports a failing edited test to the agent at once.</p>
+  <h3 id="s4-4">4.4 Lab — build the three blocks by hand</h3>
+  <p><strong>Goal:</strong> make a <code>CLAUDE.md</code>, a hook and a subagent yourself and watch each one work. This lab uses plain Claude Code and a text editor, <strong>not the plugin's commands</strong>: you write by hand the kind of file that <code>/prepare</code> and <code>/init</code> later write for you. The files below are “examples for this lab”, not the ones the plugin generates; your own folder is not the plugin's folder. Work in <code>&lt;your projects folder&gt;\harness-lab\ch4-blocks\</code>. When you finish, the folder looks like this:</p>
+  <pre class="codigo">ch4-blocks/
+  CLAUDE.md                     step 2: the standing rule
+  .venv/                        step 1: the private Python
+  .claude/
+    settings.json               step 4: registers the hook
+    hooks/log-edit.sh           step 4: the hook script
+    agents/test-runner.md       step 5: the subagent
+  fees.py, test_fees.py         written by Claude Code
+  edits.log                     written by the hook</pre>
+  <p><code>CLAUDE.md</code> sits in the <strong>root</strong> of the lab folder, and <code>.claude/</code> is <strong>inside</strong> the lab folder too — never in the folder above it, because Claude Code looks for both in the folder where you start it. Create the files with any text editor (VS Code works well). One trap: save <code>log-edit.sh</code> with <strong>LF</strong> line endings (in VS Code, click <code>CRLF</code> at the bottom right and choose <code>LF</code>); a script saved with Windows line endings fails in Git Bash with strange errors.</p>
+  <h4>Steps</h4>
+  <p><strong>1. The folder (create it only if it does not exist yet; <code>mkdir -p</code> is harmless otherwise).</strong> In Git Bash:</p>
+  <pre class="codigo">cd "&lt;your projects folder&gt;"
+mkdir -p harness-lab/ch4-blocks/.claude/hooks harness-lab/ch4-blocks/.claude/agents
+cd harness-lab/ch4-blocks
+py -m venv .venv
+.venv/Scripts/python.exe -m pip install pytest</pre>
+  <p><strong>2. CLAUDE.md.</strong> Create <code>CLAUDE.md</code> in the lab folder with the three lines of §4.1. Start <code>claude</code> there and ask: “write fees.py with late_fee(due, returned): R$ 1.50 per day late, capped at R$ 30.00”. Open <code>fees.py</code>: the amounts should be <code>Decimal</code>, rounded half-up, although your prompt did not say so. (A model often picks <code>Decimal</code> for money on its own, so to see the file at work, also ask: “which rules from CLAUDE.md did you apply?”) Exit with <code>/exit</code>.</p>
+  <p><strong>3. The hook script.</strong> Create <code>.claude/hooks/log-edit.sh</code> with these lines. It reads the JSON from stdin, extracts the file path with the project's Python, and appends the time and the path to <code>edits.log</code>:</p>
+  <pre class="codigo">#!/usr/bin/env bash
+# Runs after every Edit or Write. Claude Code sends the event as JSON on stdin;
+# this script appends the time and the edited file's path to edits.log.
+input=$(cat)
+file=$(printf '%s' "$input" | .venv/Scripts/python.exe -c 'import json, sys; print(json.load(sys.stdin)["tool_input"].get("file_path", ""))')
+file="${file%$'\r'}"   # the Windows Python ends its output with \r\n; drop the \r
+echo "$(date +%H:%M:%S) $file" &gt;&gt; edits.log</pre>
+  <p>The <code>\r</code> line is a real lesson from the bc-harness: its format hook once never matched any file on Windows because of that trailing character (plugin 0.3.6 fixed it).</p>
+  <p><strong>4. Register the hook.</strong> Create <code>.claude/settings.json</code> containing exactly the JSON of §4.3. Then <strong>start a new Claude Code session</strong> (<code>/exit</code>, then <code>claude</code>): settings are read when a session starts, so the open one knows nothing about your new hook. Ask for a small change, such as “add a docstring to late_fee”. After Claude's edit, check from Git Bash (or ask Claude to show it): <code>cat edits.log</code> has a line with the time and the path of <code>fees.py</code>. Ask for another edit: a second line appears.</p>
+  <p><strong>5. The subagent.</strong> Create <code>.claude/agents/test-runner.md</code> with the file shown in §4.2. Subagents are also found when a session starts, so exit and start <code>claude</code> again. Ask: “write test_fees.py with tests for late_fee”; then ask: “run the tests with the test-runner subagent”.</p>
+  <h4>What you should see</h4>
+  <ul class="pontos">
+    <li>After step 2: <code>Decimal</code> in <code>fees.py</code>, even though the prompt did not mention it.</li>
+    <li>After step 4: <code>edits.log</code> grows by one line per edit, including the edits that create <code>test_fees.py</code>.</li>
+    <li>After step 5: the tool call is shown as a subagent named <code>test-runner</code> working on its own, and the main session receives only its short PASS/FAIL answer, not the whole pytest output.</li>
+  </ul>
+  <h4>If something does not work</h4>
+  <ul class="pontos">
+    <li><strong>edits.log stays empty.</strong> Check, in this order: the files are inside the lab folder (not one level up); you started a new session after creating <code>settings.json</code>; the script has LF line endings; run <code>bash .claude/hooks/log-edit.sh &lt; /dev/null</code> in the lab folder and read the error it prints. If the error is “no such file”, the hook ran from another folder: change the command in <code>settings.json</code> to <code>bash "$CLAUDE_PROJECT_DIR/.claude/hooks/log-edit.sh"</code>.</li>
+    <li><strong>The subagent is never started.</strong> Name it in your request (“use the test-runner subagent”); and run <code>/agents</code> inside Claude Code to see whether <code>test-runner</code> is listed.</li>
+    <li><strong>The subagent starts but reports that it has no tools.</strong> Its <code>tools:</code> line must name a tool your session really has. Some Claude Code installations on Windows offer PowerShell instead of Bash as their shell tool, which is why the file lists both. Ask Claude which shell tool it has and fix the line (or delete it: a subagent with no <code>tools</code> line may use every tool of the session).</li>
+  </ul>
+  <p><strong>Clean up:</strong> nothing is needed. <code>edits.log</code> is just a file; delete it to start over. Keep the folder if you like: it is a small model of what <code>/prepare</code> writes.</p>
+  <p><strong>In the meta-harness tutorial:</strong> §5.2–5.3 list the files <code>/prepare</code> writes: <code>.claude/agents/test-runner.md</code>, <code>.claude/hooks/bc-format-edited.sh</code> and its entry in <code>.claude/settings.json</code>. Now you know what each one is.</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q4.1</strong> Why run the test suite through a subagent instead of directly in the main session?</li>
+    <li><strong>Q4.2</strong> Which event does the bc-harness format hook react to, and what does exit code 2 do?</li>
+  </ul>
+  <h2 id="ch5">5. What a harness is</h2>
+  <p>A <strong>harness</strong> is everything around the model that makes its work reliable. It has four parts (<a href="#figura-2">Figure 2</a> and <a href="#tabela-9">Table 9</a>).</p>
+  <figure class="figura" id="figura-2">
+    <img src="assets/figura-2.png" alt="The four parts of a harness around the model.">
+    <figcaption class="legenda"><b>Figure 2 ·</b> The four parts of a harness around the model.</figcaption>
+  </figure>
+  <div class="tabela-bloco" id="tabela-9">
+    <p class="legenda"><b>Table 9 ·</b> The four parts of a harness</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 19%">Part</th><th style="width: 39%">Question it answers</th><th>In the bc-harness</th></tr></thead>
+      <tbody>
+        <tr><td>Context</td><td>What does the model read?</td><td>The spec (<code>.spec/</code>), the phase prompt, <code>CLAUDE.md</code>/<code>AGENTS.md</code>, <code>docs/agents/</code></td></tr>
+        <tr><td>Tools</td><td>What may it do?</td><td>Edit files, run commands in the project's <code>.venv</code>, the test-runner subagent, the format hook</td></tr>
+        <tr><td>Loop</td><td>Who drives it, in what steps?</td><td>ralph: one <code>## Phase N:</code> block per fresh session</td></tr>
+        <tr><td>Checks</td><td>Who decides it is done?</td><td>Self-checks of every command; ralph's gates; your review</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s5-1">5.1 Two layers, and the meta-harness</h3>
+  <p><a href="#tabela-10">Table 10</a> compares the two layers:</p>
+  <div class="tabela-bloco" id="tabela-10">
+    <p class="legenda"><b>Table 10 ·</b> The generic harness and the per-project harness</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 28%"></th><th style="width: 36%">Generic harness</th><th>Per-project harness</th></tr></thead>
+      <tbody>
+        <tr><td>What</td><td>The same for every project</td><td>Built for one repository</td></tr>
+        <tr><td>Contains</td><td>ralph's loop and gates; the commands and agents that write documents; the venv-guard hook</td><td>The spec and plan; the context documents; the <code>.venv</code>, test scope, test-runner, format hook and environment block; your conventions</td></tr>
+        <tr><td>Comes from</td><td>The plugin</td><td>Mostly generated by the plugin's commands; conventions written by you</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Because the generic layer generates most of the per-project layer, the bc-harness is called a <strong>meta-harness</strong>: a harness that builds the harness each project is then built with.</p>
+  <h3 id="s5-2">5.2 Patterns you will meet everywhere</h3>
+  <p><a href="#tabela-11">Table 11</a> lists them:</p>
+  <div class="tabela-bloco" id="tabela-11">
+    <p class="legenda"><b>Table 11 ·</b> Patterns of the bc-harness commands</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 29%">Pattern</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td>Router, then inspector, then writer</td><td>A command (the router) delegates a read-only audit to an inspector agent, asks you once, then lets a writer agent produce the files. Audit and writing never mix, and nothing is written before you approve.</td></tr>
+        <tr><td>Self-checks</td><td>After writing, a command runs checks on its own output (a heading exists, a count matches) and fixes the file until they all pass — “red, then green”.</td></tr>
+        <tr><td>Idempotent re-runs</td><td>Running a command again updates what changed and leaves the rest alone. Re-running is always safe.</td></tr>
+        <tr><td>Ownership markers</td><td>Generated files say so (<code>Generated by /prepare</code>, <code>Generated by /ai-context</code>) and are regenerated; a hand-written file is never overwritten.</td></tr>
+        <tr><td>Marker blocks</td><td>A generated block inside a shared file, such as <code>&lt;bc-harness-env&gt;…&lt;/bc-harness-env&gt;</code> in <code>AGENTS.md</code>. Each command rewrites only its own block and keeps the others verbatim.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Real excerpt — data-engine, the environment block /prepare wrote:</strong> <code>&lt;bc-harness-env&gt;</code> — <strong>Interpreter</strong>: <code>.venv/Scripts/python.exe</code>, never the global one · “Test suite (exactly what ralph's gate 2 runs)”: <code>.venv/Scripts/python.exe -m pytest -q</code> · <strong>No external side effects in tests</strong>: never open a real connection to the MySQL databases… Mock them · <strong>Done</strong> = every task implemented, the named tests pass, the full suite passes, lint clean on the files the phase touched.</p>
+  <p><strong>Rule:</strong> Change the per-project harness with the command that generated it. Write by hand only what no command can know: your conventions and domain rules.</p>
+  <p><strong>In the meta-harness tutorial:</strong> "The harness and the meta-harness" in chapter 1, and §5.3 ("The environment block is generated").</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q5.1</strong> Which part of the harness is ralph? Which part is your review?</li>
+    <li><strong>Q5.2</strong> Why does <code>/prepare</code> audit with a read-only inspector before a writer touches anything?</li>
+  </ul>
+  <h2 id="ch6">6. Specifying before coding</h2>
+  <p>The single most effective way to stop an agent from guessing is to decide first. The bc-harness does this with a chain of four documents in <code>.spec/init/</code>, written by <code>/init</code> while it interviews you (<a href="#figura-3">Figure 3</a>).</p>
+  <figure class="figura" id="figura-3">
+    <img src="assets/figura-3.png" alt="The specification chain: each document is the input of the next.">
+    <figcaption class="legenda"><b>Figure 3 ·</b> The specification chain: each document is the input of the next.</figcaption>
+  </figure>
+  <h3 id="s6-1">6.1 The four documents, by example</h3>
+  <p><strong>Example — Library Loans:</strong></p>
+  <ul class="pontos">
+    <li><strong>project-description.md</strong> — the domain, with every rule and its numbers:</li>
+    <li><strong>Loan:</strong> a copy lent to a member for 14 days. A member has at most 3 active loans. A late return costs R$ 1.50 per day late, capped at R$ 30.00 per loan.</li>
+  </ul>
+  <p><strong>Example — Library Loans:</strong></p>
+  <ul class="pontos">
+    <li><strong>user-stories.md</strong> — who can do what, with testable acceptance criteria:</li>
+    <li>“US-3.1 — As a librarian, I want to lend an available copy to a member, so that the member can take the book home.” Criteria: the copy must be available; a member with 3 active loans is refused with 409; a member with an overdue loan or an unpaid fee is refused; the due date is the loan date + 14 days.</li>
+  </ul>
+  <pre class="codigo">// database-schema.md (DBML)
+Table loans {
+  id integer [pk]
+  copy_id integer [ref: &gt; copies.id, not null]
+  member_id integer [ref: &gt; members.id, not null]
+  loan_date date [not null]
+  due_date date [not null]
+  returned_on date
+  fee decimal(6,2)
+  fee_status_id integer [ref: &gt; fee_statuses.id]
+}</pre>
+  <pre class="codigo">## Phase 4: Loans — Borrow and Return
+- [ ] A member borrows an available copy; at most 3 active loans (US-3.1)
+- [ ] Due date = loan date + 14 days; return frees the copy (US-3.2)
+- **Feature test:** `test_fourth_active_loan_is_refused`</pre>
+  <h3 id="s6-2">6.2 The ideas behind the documents</h3>
+  <p><a href="#tabela-12">Table 12</a> lists them:</p>
+  <div class="tabela-bloco" id="tabela-12">
+    <p class="legenda"><b>Table 12 ·</b> The ideas behind the specification documents</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 29%">Idea</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td>Acceptance criteria</td><td>Statements a test can check: “refused with 409”, not handled gracefully.</td></tr>
+        <tr><td>MVP cut and non-goals</td><td>What the first version includes, and what it explicitly does not (no reservations, no e-mail).</td></tr>
+        <tr><td>Open questions</td><td>What is still undecided is written as a question, never filled in with a guess. You resolve it by re-running the command.</td></tr>
+        <tr><td>"You decide"</td><td>Answering it records the harness's choice as if it were yours. Use it only when you truly don't care.</td></tr>
+        <tr><td>Traceability</td><td>Every task names the stories (<code>US-3.1</code>) and tables it implements; self-checks confirm every story and table is covered.</td></tr>
+        <tr><td>Stamps and staleness</td><td>Line 3 of each document records checksums of its inputs. Change the description and <code>/init</code> reports the later documents as stale.</td></tr>
+        <tr><td>The plan is a contract</td><td>ralph splits the plan on exact <code>## Phase N: Title</code> headings. Another <code>##</code> heading inside a phase would cut it.</td></tr>
+        <tr><td>/init vs /plan</td><td><code>/init</code> specifies a new project. <code>/plan "&lt;feature&gt;"</code> specifies one feature later: a SPEC (RIGID = must hold exactly; FLEXIBLE = the implementer's choice), a clarifier's questions, a PLAN and a PHASES.md.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Try it:</strong> Write one user story for “returning a copy”, with at least three acceptance criteria a test could check. Compare with the answer sheet (Appendix A).</p>
+  <p><strong>In the meta-harness tutorial:</strong> Chapter 4 ("Stage 1 — Specify with /init") and chapter 11 ("Evolve with /plan").</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q6.1</strong> What makes an acceptance criterion testable? Give one bad and one good example.</li>
+    <li><strong>Q6.2</strong> You change the loan period in the description. What does <code>/init</code> do next?</li>
+  </ul>
+  <h2 id="ch7">7. The loop: phases and gates</h2>
+  <p><strong>ralph</strong> is the bc-harness's loop. It reads the plan, splits it into phases, and gives each phase to a fresh Claude Code session with a self-contained prompt. Then it decides — without trusting the agent — whether the phase is done (<a href="#figura-4">Figure 4</a> and <a href="#tabela-13">Table 13</a>).</p>
+  <figure class="figura" id="figura-4">
+    <img src="assets/figura-4.png" alt="One phase through ralph&#x27;s gates.">
+    <figcaption class="legenda"><b>Figure 4 ·</b> One phase through ralph's gates.</figcaption>
+  </figure>
+  <div class="tabela-bloco" id="tabela-13">
+    <p class="legenda"><b>Table 13 ·</b> ralph's gates</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 16%">Gate</th><th style="width: 42%">What it checks</th><th>Why it matters</th></tr></thead>
+      <tbody>
+        <tr><td>G0</td><td>The engine (the Claude session) actually finished without an error.</td><td>A crashed or limit-blocked session is not a phase.</td></tr>
+        <tr><td>G1</td><td>Whether the session changed any file — a signal, never a verdict.</td><td>No changes plus open tasks usually means the agent stopped to ask.</td></tr>
+        <tr><td>G2</td><td>The project's test suite, run by ralph, outside the agent's session.</td><td>Catches an agent that reports green after running a different command.</td></tr>
+        <tr><td>G3</td><td>With <code>ralph.sh</code>: an independent read-only verifier session. With <code>ralph.py --step</code>: <strong>you</strong>.</td><td>Checks what the tests cannot express (chapter 9).</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A red gate 2 starts a <strong>fix cycle</strong>: a new fresh session receives the real failure output and tries again, up to 3 attempts. Progress is kept in <code>.phases/.progress</code>, prompts in <code>.phases/prompts/</code>, logs in <code>.phases/logs/</code>.</p>
+  <p><strong>Real excerpt — dry run of the practice project's plan (ralph.py --dry-run --no-git --yes):</strong> <code>5 phases extracted</code> · <code>[1] Phase 1: Foundation — Project, Settings and Database</code> · … · <code>[5] Phase 5: Late Fees and Member History</code> · <code>[dry-run] would invoke claude with .phases\prompts\phase-04-loans-borrow-and-return.txt (1981 bytes)</code></p>
+  <p><strong>Real excerpt — the prompt ralph built for phase 4:</strong> “Read CLAUDE.md (or AGENTS.md) first… Implement COMPLETELY the phase described below… Class, file and method names must follow EXACTLY what the phase describes… The orchestrator re-runs the suite itself after you finish, outside this session. A phase does not pass because you believe it does — so if you cannot get the suite green, say so plainly rather than reporting success.”</p>
+  <p><strong>Real excerpt — College Harness, phase 1:</strong> <code>gate 2: running .venv\Scripts\python.exe -m pytest -q</code> · <code>gate 2 PASSED — suite is green</code> · <code>Phase 1: Foundation — Project, Settings and Database — COMPLETE (7m 58s)</code> · <code>30 added, 1 modified, 0 removed</code></p>
+  <p><strong>Real excerpt — College Harness, web phase 3:</strong> The run took 3 min 55 s and changed no file: the agent had found missing API data and, since the conventions forbid editing the API, it stopped and asked. Gates 0 and 2 passed — an untouched suite is green. Only reading the end of the reply showed it. ralph.py was then changed to never mark such a phase done.</p>
+  <p><a href="#tabela-14">Table 14</a> lists the ralph options:</p>
+  <div class="tabela-bloco" id="tabela-14">
+    <p class="legenda"><b>Table 14 ·</b> ralph options</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 25%">Option</th><th>Use</th></tr></thead>
+      <tbody>
+        <tr><td><code>--dry-run</code></td><td>Split the plan and write the prompts; run nothing. Always do this first.</td></tr>
+        <tr><td><code>--step</code></td><td>Run the next pending phase, then stop for your review. Use it for every phase.</td></tr>
+        <tr><td><code>--only N</code></td><td>Run phase N only.</td></tr>
+        <tr><td><code>--no-git</code></td><td>Never run git (then back up before every phase).</td></tr>
+        <tr><td><code>--input &lt;file&gt;</code></td><td>Run another plan, e.g. a feature's <code>PHASES.md</code>.</td></tr>
+        <tr><td><code>--yes</code></td><td>Skip the confirmation prompt.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>In the meta-harness tutorial:</strong> Chapter 6 ("Stage 3 — Build, one phase at a time") and its table “ralph options you will use”.</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q7.1</strong> Why is "files changed" only a signal and not a verdict?</li>
+    <li><strong>Q7.2</strong> Gate 2 is green. Why does ralph.py still need you as gate 3?</li>
+  </ul>
+  <h2 id="ch8">8. Engineering foundations (a short primer)</h2>
+  <p>The gates are only as good as the engineering under them. These are the pieces the meta-harness tutorial assumes; each section is the minimum you need.</p>
+  <h3 id="s8-1">8.1 Virtual environments</h3>
+  <p>A <strong>virtual environment</strong> (<code>.venv/</code>) is a private Python installation for one project, so its packages do not clash with other projects. Gate 2 runs the tests with the project's interpreter; the wrong interpreter makes the gate lie both ways.</p>
+  <pre class="codigo">python -m venv .venv                                # create it
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt   # Windows
+.venv/bin/python -m pip install -r requirements-dev.txt          # Linux / macOS</pre>
+  <p>To check a venv, enter it and leave it, see the box at the end of §0.5.</p>
+  <p><code>requires-python</code> in <code>pyproject.toml</code> states which Python versions the project accepts. Manifests (<code>pyproject.toml</code>, <code>requirements*.txt</code>, <code>package.json</code>) list dependencies; lockfiles (<code>poetry.lock</code>, <code>uv.lock</code>) pin exact versions. <code>/prepare</code> picks the install command from them (check C3), skipping a lockfile whose tool is not installed — so <code>poetry.lock</code> without poetry falls back to the requirements files.</p>
+  <h3 id="s8-2">8.2 pytest essentials</h3>
+  <p><a href="#tabela-15">Table 15</a> lists them:</p>
+  <div class="tabela-bloco" id="tabela-15">
+    <p class="legenda"><b>Table 15 ·</b> pytest essentials</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 24%">Concept</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td>Collection</td><td>pytest finds tests by name (<code>test_*.py</code>). <code>testpaths = ["tests"]</code> limits the search, so a script named <code>scripts/test_import.py</code> is not run as a test.</td></tr>
+        <tr><td>Fixture</td><td>Reusable setup injected by name (<code>def test_x(db):</code>), often in <code>conftest.py</code>.</td></tr>
+        <tr><td>Mock</td><td>A stand-in for something with side effects (database, HTTP, clock): <code>unittest.mock.patch</code>.</td></tr>
+        <tr><td>Marker</td><td>A label (<code>@pytest.mark.phase4</code>) so you can run a subset: <code>pytest -m phase4</code>.</td></tr>
+        <tr><td>Regression test</td><td>A test that fails on the buggy code and passes on the fix — so the bug cannot come back.</td></tr>
+        <tr><td>xfail(strict=True)</td><td>Records a known bug as an expected failure; when someone fixes the bug, the test reports it.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <pre class="codigo">from unittest.mock import patch
+
+def test_fee_uses_the_injected_clock(client):
+    with patch("app.clock.today", return_value=date(2026, 3, 20)):
+        r = client.post("/loans/7/return")
+    assert r.json()["fee"] == "7.50"   # 5 days late x 1.50</pre>
+  <h3 id="s8-3">8.3 Lint, format and their hooks</h3>
+  <ul class="pontos">
+    <li>A <strong>formatter</strong> (<code>ruff format</code>) rewrites layout — indentation, quotes, line breaks — and never changes behavior.</li>
+    <li>A <strong>linter</strong> (<code>ruff check</code>) finds likely mistakes and style violations; <code>--fix</code> repairs some. In the bc-harness, rule F401 (unused import) stays unfixable, so an import the agent added a moment ago is not deleted.</li>
+    <li><strong>pre-commit</strong> runs such tools when you <code>git commit</code>; the bc-harness hook runs them after each edit.</li>
+    <li><strong>Formatter drift</strong>: when files disagree with the formatter's configuration, the first edit reformats the whole file and hides the real change. Fix it once (a formatting-only commit), or list those files in the formatter's exclude list (<code>[tool.ruff.format] exclude</code>): pre-commit and the bc-harness hook both pass <code>--force-exclude</code>, so they never reformat an excluded file.</li>
+  </ul>
+  <h3 id="s8-4">8.4 git in one table</h3>
+  <p><a href="#tabela-16">Table 16</a> lists them:</p>
+  <div class="tabela-bloco" id="tabela-16">
+    <p class="legenda"><b>Table 16 ·</b> git commands and ideas the harness relies on</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 29%">Command / idea</th><th>Why the harness cares</th></tr></thead>
+      <tbody>
+        <tr><td><code>git commit</code></td><td>ralph commits after each successful phase: every phase has an undo.</td></tr>
+        <tr><td>Feature branch (<code>git switch -c feat/x</code>)</td><td>Phases never land directly on <code>main</code>.</td></tr>
+        <tr><td>Clean tree</td><td>Your own uncommitted changes would mix with the phase's diff.</td></tr>
+        <tr><td><code>git diff -w</code></td><td>Shows the change ignoring whitespace — how you review a formatting-only commit.</td></tr>
+        <tr><td>Worktree (<code>git worktree add ../x -b branch</code>)</td><td>A second checkout of the same repo, e.g. one without secret files for ralph.</td></tr>
+        <tr><td>No git</td><td>Then <code>--no-git</code>, and zip the project before every phase — your only undo.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s8-5">8.5 Secrets and side effects</h3>
+  <p>A <code>.env</code> file holds secrets (database passwords, API tokens) that many apps load automatically. A phase runs unattended with full permissions, so if a <code>.env</code> is there, a phase can reach a real database. <strong>Side effects</strong> — writing to a database, calling an API (even only to read), sending e-mail — must be mocked in tests. <code>/prepare</code> reports both (checks C9 and C10). Watch for one trap: <code>load_dotenv()</code> called with no path searches parent folders too, so a <code>.env</code> of another project one level up is loaded as well — C9 checks every folder above the repository.</p>
+  <h3 id="s8-6">8.6 From unit tests to the real thing</h3>
+  <ul class="pontos">
+    <li><strong>Unit / in-process tests</strong> call the code directly; they are fast and run in every gate.</li>
+    <li>An <strong>API contract</strong> (for FastAPI, the OpenAPI document) describes every endpoint; a separate client project builds against an exported copy.</li>
+    <li><strong>CORS</strong> is the browser rule that blocks a web page from calling an API on another origin unless the API allows it — invisible to in-process tests.</li>
+    <li>A <strong>smoke test</strong> runs the real system and walks one main flow, to catch what only integration shows.</li>
+  </ul>
+  <h3 id="s8-7">8.7 Why money is Decimal</h3>
+  <pre class="codigo">&gt;&gt;&gt; 0.1 + 0.2
+0.30000000000000004
+&gt;&gt;&gt; from decimal import Decimal, ROUND_HALF_UP
+&gt;&gt;&gt; (Decimal("0.1") + Decimal("0.2"))
+Decimal('0.3')
+&gt;&gt;&gt; Decimal("2.675").quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+Decimal('2.68')</pre>
+  <p><strong>Try it:</strong> (1) Create a <code>.venv</code> and install pytest into it, then run <code>.venv/Scripts/python.exe -m pytest --collect-only -q</code>. (2) Write a test that mocks a function returning today's date. (3) Run <code>ruff format</code> and <code>ruff check</code> on a messy file and compare. (4) Make a branch, commit a change, and view it with <code>git diff -w HEAD~1</code>.</p>
+  <p><strong>In the meta-harness tutorial:</strong> §5.4–5.6 (environment, manifests, dry run, existing codebases) and chapter 8 ("Running ralph safely").</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q8.1</strong> Why must gate 2 use the project's <code>.venv</code> and not the global Python?</li>
+    <li><strong>Q8.2</strong> What does <code>testpaths</code> protect against?</li>
+    <li><strong>Q8.3</strong> Why can a green suite still hide a CORS problem?</li>
+  </ul>
+  <h2 id="ch9">9. The human's job, and safety</h2>
+  <p>The harness automates writing and checking. It never invents requirements, and it cannot see what nobody wrote down. Your interventions, with the practice project as illustration (<a href="#tabela-17">Table 17</a>):</p>
+  <div class="tabela-bloco" id="tabela-17">
+    <p class="legenda"><b>Table 17 ·</b> Your interventions, with Library Loans examples</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 18%">Intervention</th><th style="width: 29%">When</th><th>Library Loans example</th></tr></thead>
+      <tbody>
+        <tr><td>Decide</td><td>Before and during <code>/init</code></td><td>One project, backend only; git; every phase in the MVP</td></tr>
+        <tr><td>Answer</td><td>The interviews</td><td>3 loans, 14 days, R$ 1.50 per day capped at R$ 30.00</td></tr>
+        <tr><td>Prepare</td><td>Before the first ralph run</td><td>Write <code>CLAUDE.md</code>; approve <code>/prepare</code>'s fix groups</td></tr>
+        <tr><td>Review</td><td>After every phase</td><td>Read the loan-limit code; probe the fee with many dates</td></tr>
+        <tr><td>Correct</td><td>A code bug</td><td>Fix it, add a regression test, add the rule to <code>CLAUDE.md</code></td></tr>
+        <tr><td>Route upstream</td><td>A gap in the spec</td><td>"Can a member with unpaid fees be deactivated?", then stories, then a new phase</td></tr>
+        <tr><td>Verify</td><td>After the build</td><td>Run the API; walk a loan from lending to a late return</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s9-1">9.1 Reviewing a phase</h3>
+  <ul class="pontos">
+    <li>Did the phase change anything? If not, the agent probably asked a question — read the end of its reply.</li>
+    <li>Does the report match reality? Count and run things yourself.</li>
+    <li>Do the test names from the plan exist? Search for each one.</li>
+    <li>Run the suite, lint, and boot the app.</li>
+    <li>Are the rules right? Read the code of each rule; probe numeric rules with many inputs.</li>
+    <li>Do the tests check what is sent and stored, not only that something responded?</li>
+  </ul>
+  <h3 id="s9-2">9.2 Fix it where the knowledge lives</h3>
+  <p><a href="#tabela-18">Table 18</a> shows where each fix goes:</p>
+  <div class="tabela-bloco" id="tabela-18">
+    <p class="legenda"><b>Table 18 ·</b> Where each kind of fix goes</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 33%">What you found</th><th>Where the fix goes</th></tr></thead>
+      <tbody>
+        <tr><td>A bug in the phase's code</td><td>Fix the code + a regression test; if a missing rule caused it, add the rule to <code>CLAUDE.md</code></td></tr>
+        <tr><td>A gap in the specification</td><td>Add the story or criterion (<code>user-stories.md</code>), re-run <code>/init</code> — it appends a phase</td></tr>
+        <tr><td>Wrong interpreter, test command, hook</td><td>Re-run <code>/prepare</code>; never hand-edit <code>&lt;bc-harness-env&gt;</code></td></tr>
+        <tr><td>A question only the product owner can answer</td><td>Stop and ask; record the answer in <code>project-description.md</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Rule:</strong> A fix made only in the code is lost the next time a phase repeats the mistake. A rule in <code>CLAUDE.md</code> or a criterion in the spec reaches every later phase.</p>
+  <h3 id="s9-3">9.3 Safety</h3>
+  <ul class="pontos">
+    <li>Phases run with <code>--dangerously-skip-permissions</code>: the agent edits files and runs commands without asking. Run ralph only in a folder you trust.</li>
+    <li>No <code>.env</code> file, and no open database tunnel, in the folder ralph runs in — nor a <code>.env</code> in any folder above it.</li>
+    <li>Usage limits: ralph waits for the reset by default; <code>--no-limit-wait</code> stops instead.</li>
+    <li>An interrupted phase leaves half-written code and no marker: compare with the last commit (or backup) before re-running.</li>
+  </ul>
+  <p><strong>Try it:</strong> Where does each fix go? (answers in Appendix C) — (a) returning on the due date is charged a fee; (b) nobody said what happens to a withdrawn copy that is on loan; (c) gate 2 runs the global Python; (d) the agent asks whether ISBNs must be validated; (e) the 4th-loan test was edited to expect success.</p>
+  <p><strong>In the meta-harness tutorial:</strong> Chapter 2 ("Your interventions"), §6.2 (the review checklist), chapter 7 ("When the review finds something") and chapter 8 ("Running ralph safely").</p>
+  <h4>Check yourself</h4>
+  <ul class="pontos">
+    <li><strong>Q9.1</strong> A phase's code has a rounding bug. Name the three places your fix should touch.</li>
+    <li><strong>Q9.2</strong> Why must ralph never run in a folder that contains a <code>.env</code> file?</li>
+  </ul>
+  <h2 id="ch10">10. Your practice project: the Library Loans API</h2>
+  <p>Build a small but real API with the bc-harness, following the meta-harness tutorial step by step. This chapter shows every point where the harness waits for you, and a sample answer for each. The facts behind all the answers are collected in the <strong>answer sheet</strong> (Appendix A): have it open and answer from it.</p>
+  <p><strong>Watch out:</strong> The interviews adapt to what you have already said, so the questions you see will be worded differently, come in a different order, or be skipped because an earlier answer covered them. Use the tables below as a guide, not a script — and when the harness asks something the answer sheet does not cover, decide, and write your decision into the answer sheet too.</p>
+  <h3 id="s10-1">10.1 Decide before you start</h3>
+  <p><a href="#tabela-19">Table 19</a> lists them:</p>
+  <div class="tabela-bloco" id="tabela-19">
+    <p class="legenda"><b>Table 19 ·</b> Decisions to take before you start</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 29%">Decision</th><th>For Library Loans</th></tr></thead>
+      <tbody>
+        <tr><td>Layout</td><td>One project, <code>library-loans-api/</code>, backend only (no web client)</td></tr>
+        <tr><td>Build order</td><td>Foundation first, then accounts, catalog, loans, fees</td></tr>
+        <tr><td>Design source</td><td>None — an API has no screens</td></tr>
+        <tr><td>MVP cut</td><td>Every phase of the first plan is MVP; renewals come later with <code>/plan</code></td></tr>
+        <tr><td>Version control</td><td>git, on a feature branch; ralph commits per phase</td></tr>
+        <tr><td>Stack</td><td>Python 3.12, FastAPI, SQLAlchemy 2 + Alembic, SQLite, Pydantic v2, JWT, pytest, ruff</td></tr>
+        <tr><td>Starting point</td><td>A new idea, then the <code>/init</code> chain</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The plugin (0.3.6 or later) must already be installed, as in §0.2; if typing <code>/bc-harness-py:</code> in Claude Code lists no commands, go back and do that first. Then create the project folder in your lab folder and start:</p>
+  <pre class="codigo">cd "&lt;your projects folder&gt;/harness-lab"
+mkdir -p library-loans-api &amp;&amp; cd library-loans-api
+git init &amp;&amp; git switch -c feat/first-build
+claude                      # then, inside Claude Code:
+/bc-harness-py:init:project-description "API for a small library to lend books to members"</pre>
+  <h3 id="s10-2">10.2 /init:project-description</h3>
+  <p><a href="#tabela-20">Table 20</a> gives sample answers:</p>
+  <div class="tabela-bloco" id="tabela-20">
+    <p class="legenda"><b>Table 20 ·</b> /init:project-description: questions and sample answers</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 47%">What the harness may ask</th><th>Sample answer</th></tr></thead>
+      <tbody>
+        <tr><td>Who uses it, and for what?</td><td>One library. Librarians run the desk; members borrow books.</td></tr>
+        <tr><td>Which tech stack?</td><td>Python 3.12, FastAPI, SQLAlchemy 2 + Alembic, SQLite, pytest, ruff.</td></tr>
+        <tr><td>One library or several on one installation?</td><td>One library, one branch.</td></tr>
+        <tr><td>What is in the MVP?</td><td>Catalog (books and copies), members, lending and returning, late fees, a member's own loans and fees.</td></tr>
+        <tr><td>What is explicitly out?</td><td>Reservations, renewals (later), e-mail, payments, a web interface, multiple branches.</td></tr>
+        <tr><td>How do users sign in?</td><td>E-mail and password, JWT bearer tokens; roles librarian and member.</td></tr>
+        <tr><td>Loan rules?</td><td>14 days; at most 3 active loans; refused if the member is inactive, has an overdue loan or an unpaid fee.</td></tr>
+        <tr><td>Late fee?</td><td>R$ 1.50 per day late, capped at R$ 30.00 per loan, in Decimal. Returning on the due date is not late.</td></tr>
+        <tr><td>Who records loans and returns?</td><td>A librarian, at the desk. Members only read.</td></tr>
+        <tr><td>Edge cases that change workflows?</td><td>A withdrawn copy can't be lent; a copy on loan can't be withdrawn; a member with active loans or unpaid fees can't be deactivated; returning twice is refused.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>If it writes an <strong>Open Questions</strong> section, answer each question by re-running the command — never by editing a later document.</p>
+  <h3 id="s10-3">10.3 /init:user-stories</h3>
+  <p><a href="#tabela-21">Table 21</a> gives sample answers:</p>
+  <div class="tabela-bloco" id="tabela-21">
+    <p class="legenda"><b>Table 21 ·</b> /init:user-stories: questions and sample answers</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 47%">What the harness may ask</th><th>Sample answer</th></tr></thead>
+      <tbody>
+        <tr><td>Who can do what?</td><td>Librarian: everything below. Member: search the catalog, see own active loans, history and fees.</td></tr>
+        <tr><td>How does a fresh install get its first librarian?</td><td><code>python -m app.bootstrap --email --password</code> creates the first librarian; librarians create members and other librarians.</td></tr>
+        <tr><td>Demo data?</td><td><code>python -m app.demo_data</code>: 1 librarian, 3 members, 5 books, 8 copies, one overdue loan.</td></tr>
+        <tr><td>What does each view need to read?</td><td>Member: active loans with due dates, history, unpaid fees. Librarian: overdue loans with days late; a member's loans and fees; copies per book with status.</td></tr>
+        <tr><td>Priorities?</td><td>All High, except catalog search (Medium).</td></tr>
+        <tr><td>How is a fee paid?</td><td>Outside the system; a librarian marks it paid.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s10-4">10.4 /init:database-schema</h3>
+  <p><a href="#tabela-22">Table 22</a> gives sample answers:</p>
+  <div class="tabela-bloco" id="tabela-22">
+    <p class="legenda"><b>Table 22 ·</b> /init:database-schema: questions and sample answers</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 47%">What the harness may ask</th><th>Sample answer</th></tr></thead>
+      <tbody>
+        <tr><td>Cardinalities?</td><td>A book has many copies; a loan is one copy for one member; a member has many loans.</td></tr>
+        <tr><td>Delete policy?</td><td>Nothing is deleted: copies are withdrawn, members deactivated.</td></tr>
+        <tr><td>Status values?</td><td>Copy: available, on_loan, withdrawn. Fee: unpaid, paid. Role: librarian, member. (A loan is active until <code>returned_on</code> is set; overdue is computed, not stored.)</td></tr>
+        <tr><td>Unique and required fields?</td><td>Book ISBN unique; copy barcode unique; member e-mail unique.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s10-5">10.5 /init:project-phases</h3>
+  <p><a href="#tabela-23">Table 23</a> gives sample answers:</p>
+  <div class="tabela-bloco" id="tabela-23">
+    <p class="legenda"><b>Table 23 ·</b> /init:project-phases: questions and sample answers</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 47%">What the harness may ask</th><th>Sample answer</th></tr></thead>
+      <tbody>
+        <tr><td>Order after the foundation?</td><td>Accounts, catalog, members, loans, fees and member views, demo data.</td></tr>
+        <tr><td>MVP cut?</td><td>Every phase.</td></tr>
+        <tr><td>Screens without a design?</td><td>There are no screens: JSON API only.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Then check the plan the way §4.4 of the meta-harness tutorial says: every story is covered, every phase has a <code>## Phase N: Title</code> heading, and each phase names its feature tests. Expect roughly 5 to 8 phases.</p>
+  <h3 id="s10-6">10.6 Write the conventions</h3>
+  <p>Before <code>/prepare</code>, write <code>CLAUDE.md</code> and an identical copy named <code>AGENTS.md</code> from the plan. Both go in the <strong>root of the project folder</strong>, <code>library-loans-api/</code>, next to <code>.spec/</code>: not inside <code>.spec/</code> and not inside <code>.claude/</code>. Claude Code reads <code>CLAUDE.md</code>; other coding agents read <code>AGENTS.md</code>; ralph's prompts tell the agent to read either; and in §10.7 <code>/prepare</code> adds its environment block to the same files.</p>
+  <pre class="codigo">library-loans-api/
+  .spec/init/          the four documents of §10.2–10.5
+  CLAUDE.md            &lt;- write it here (the sample below)
+  AGENTS.md            &lt;- an identical copy, also here
+  (later: .venv/, .claude/, app/, tests/)</pre>
+  <p>Create <code>CLAUDE.md</code> with your editor (or ask Claude Code to write it from the sample), then copy it with <code>cp CLAUDE.md AGENTS.md</code>. A complete sample:</p>
+  <pre class="codigo"># Library Loans API — conventions
+
+## Spec
+- .spec/init/ — when a phase is ambiguous, project-description.md decides.
+
+## Structure
+- app/models (SQLAlchemy), app/schemas (Pydantic), app/services (all business rules),
+  app/api (routers: validation and HTTP only, no rules). tests/ mirrors app/.
+
+## Domain rules
+- Money is Decimal with 2 places, ROUND_HALF_UP. Never float.
+- Dates are calendar dates. 'Today' comes only from app/clock.py, which tests replace.
+- Nothing is deleted: copies are withdrawn, members deactivated.</pre>
+  <pre class="codigo">## API
+- Errors: {"detail": "..."}; 401 unauthenticated, 403 wrong role, 404 not found,
+  409 a rule refused the action (4th loan, copy not available, ...).
+- Auth: JWT bearer; roles librarian and member.
+
+## Testing
+- pytest; a fresh SQLite in-memory database per test; one marker per phase (phase1, ...).
+- Test names exactly as written in the plan.
+
+## Definition of done (in addition to the environment block)
+- The app boots: uvicorn app.main:app. The plan's test names exist.</pre>
+  <h3 id="s10-7">10.7 /prepare</h3>
+  <p><a href="#tabela-24">Table 24</a> shows what to do:</p>
+  <div class="tabela-bloco" id="tabela-24">
+    <p class="legenda"><b>Table 24 ·</b> What /prepare shows or asks, and what to do</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 47%">What it shows / asks</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td><code>/bc-harness-py:prepare --check</code> report</td><td>Read it. On a new project expect: no <code>.venv</code> (blocker), no test-runner and no format hook, no environment block yet.</td></tr>
+        <tr><td>The fix groups question</td><td>Select <strong>Create environment</strong>, <strong>Harness tooling</strong> and <strong>Environment block</strong>. Test scope appears only if something outside <code>tests/</code> would be collected.</td></tr>
+        <tr><td>Verdict</td><td>READY — or READY WITH WARNINGS for an uncommitted tree: commit your spec and conventions first.</td></tr>
+        <tr><td>Dry run</td><td>Open one prompt in <code>.phases/prompts/</code> and read it — it is what the agent will receive.</td></tr>
+        <tr><td>The format hook</td><td>After the first phase, a new file should come out formatted. If nothing is ever formatted on Windows, the hook predates plugin 0.3.6: update the plugin and re-run <code>/prepare</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><strong>Real excerpt — data-engine, a /prepare finding on an existing codebase:</strong> <strong>C5 Test collection — blocker:</strong> no <code>testpaths</code>; pytest would collect 8 <code>scripts/test_*.py</code> files, live CLI scripts that open real database connections. <strong>Fix:</strong> <code>testpaths = ["tests"]</code>. A new project like Library Loans won't have this — but now you know why the check exists.</p>
+  <h3 id="s10-8">10.8 Build, one phase at a time</h3>
+  <p>ralph is a Python script, <code>ralph.py</code>, that lives inside the plugin you installed in §0.2, not inside your project. Claude Code keeps installed plugins in a folder under <code>~/.claude/plugins/</code>, in a subfolder per plugin version, so you first <strong>find the script's path</strong> and keep it in a variable named <code>RALPH</code>. Run this in Git Bash, in your project folder (<code>library-loans-api</code>):</p>
+  <pre class="codigo">RALPH=$(find ~/.claude/plugins -path '*bc-harness*' -name ralph.py | sort -V | tail -1)
+echo "$RALPH"</pre>
+  <p><code>find</code> lists every <code>ralph.py</code> it finds in the plugin folders, <code>sort -V | tail -1</code> keeps the newest version, and <code>echo</code> shows you the result: a path such as <code>/c/Users/&lt;you&gt;/.claude/plugins/cache/beer-and-code/bc-harness-py/0.3.6/scripts/ralph.py</code>. If <code>echo</code> prints nothing, the plugin is not installed: go back to §0.2 and check <code>claude plugin list</code>. Now run ralph with the project's own Python and that path (the variable holds it for you, so you never type it):</p>
+  <pre class="codigo">.venv/Scripts/python.exe "$RALPH" --dry-run --yes
+.venv/Scripts/python.exe "$RALPH" --step --yes        # one phase, then review</pre>
+  <p><code>RALPH</code> lasts only as long as that terminal window: in a new window, run the first line again. The options are in chapter 7: <code>--dry-run</code> splits the plan and writes the prompts without running anything, and <code>--step</code> runs the next phase and stops for your review.</p>
+  <p>After each phase, review with 9.1, write a short note (time, files, tests, what you checked, what you found), and act on what you found. Typical findings in this project, and the right response (<a href="#tabela-25">Table 25</a>):</p>
+  <div class="tabela-bloco" id="tabela-25">
+    <p class="legenda"><b>Table 25 ·</b> Typical findings and the right response</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 40%">Finding (illustrative)</th><th style="width: 22%">Kind</th><th>Your response</th></tr></thead>
+      <tbody>
+        <tr><td>The 4th loan is refused even after the member returned one: the count includes returned loans.</td><td>Code bug</td><td>Fix (active = <code>returned_on</code> is empty), add a regression test, add the rule to <code>CLAUDE.md</code>.</td></tr>
+        <tr><td>Returning a copy on its due date charges R$ 1.50.</td><td>Code bug from a missing rule</td><td>Fix, test, and add to <code>CLAUDE.md</code>: days late = return date − due date; on the due date is not late.</td></tr>
+        <tr><td>A phase ends with no file changes; the reply asks whether ISBNs must be validated.</td><td>The agent asked</td><td>Decide (yes, ISBN-13 checksum), write it in the description, re-run <code>/init</code>, then the phase.</td></tr>
+        <tr><td>Nothing says whether a member with unpaid fees can be deactivated.</td><td>Spec gap</td><td>Decide (no, 409), add the criterion to the stories, re-run <code>/init</code> — it appends a phase.</td></tr>
+        <tr><td>The report says "all tests pass" but a plan test name is missing.</td><td>Overconfident report</td><td>Re-run the phase, or add the test yourself; never accept a renamed test.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>These are modeled on the real findings in the College Harness build; your own run will produce its own.</p>
+  <h3 id="s10-9">10.9 Integrate, document, evolve</h3>
+  <p><strong>Integrate</strong> means running the finished project for real, which the tests never do. From the project folder (<code>library-loans-api</code>), in Git Bash, run these four commands in order. Each one uses the project's own interpreter, <code>.venv/Scripts/python.exe</code>, never a bare <code>python</code> (chapter 8):</p>
+  <pre class="codigo"># 1. Create the database tables (phase 1 set up the migrations)
+.venv/Scripts/python.exe -m alembic upgrade head
+
+# 2. Create the first librarian: choose your own e-mail and password
+.venv/Scripts/python.exe -m app.bootstrap --email librarian@example.com --password &lt;a password you choose&gt;
+
+# 3. Load the demo data: members, books, copies and one overdue loan
+.venv/Scripts/python.exe -m app.demo_data
+
+# 4. Start the API. Leave this window running; use another one for anything else
+.venv/Scripts/python.exe -m uvicorn app.main:app --reload</pre>
+  <p>Then open <code>http://127.0.0.1:8000/docs</code> in a browser: FastAPI generates this page, and it lists every endpoint and lets you call it. Use the sign-in endpoint listed there (and the <strong>Authorize</strong> button, if there is one) to sign in as the librarian; lend a copy, return the overdue demo loan and check the fee. Then sign in as a member and read your own loans. Stop the server with <code>Ctrl+C</code> in its window.</p>
+  <p><strong>Using the token (login, then everything else):</strong></p>
+  <ul class="pontos">
+    <li><strong>Why a login alone is not enough.</strong> The login request only returns a token. Swagger does not know it is a credential, so it does not attach it to later requests by itself: every protected request must carry the header <code>Authorization: Bearer &lt;access_token&gt;</code>. Without it the API answers <strong>Not authenticated</strong>.</li>
+    <li><strong>In the docs page.</strong> Copy the value of <code>access_token</code> from the login response, without the quotes. Click the <strong>Authorize</strong> button (a padlock, top right), paste the token into the <strong>Value</strong> field, click <strong>Authorize</strong>, then <strong>Close</strong>. Do not type <code>Bearer </code> in front: Swagger adds it. The padlocks on the endpoints now show as locked, and <strong>Try it out</strong> works. If the dialog asks for a username and a password instead, the app uses the OAuth2 password flow: enter the librarian's e-mail and password there, and Swagger gets and sends the token for you.</li>
+    <li><strong>With curl.</strong> Keep the token in a variable, so there is no quote to get wrong: <code>TOKEN=&lt;paste the token, no quotes&gt;</code>, then <code>curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/&lt;path shown in /docs&gt;</code>. If the terminal shows only a <code>&gt;</code> after you press Enter, a quote was left open (often the token was pasted with its own quotes, or a command was copied with curly quotes from a document): press <code>Ctrl+C</code> and retype it.</li>
+    <li><strong>If it still fails.</strong> No <strong>Authorize</strong> button on the page: the app declares no authentication scheme, which is a defect in what was built (the plan promises JWT sign-in); use curl, or ask Claude Code to add one. <strong>Not authenticated</strong> some time later: the token expired, so log in again. <strong>Forbidden</strong> (403): you are signed in, but as a member on a librarian-only endpoint.</li>
+  </ul>
+  <p><strong>Watch out:</strong></p>
+  <ul class="pontos">
+    <li>The exact commands depend on what ralph built from your plan, so treat the list above as the expected one and confirm each command before you run it:</li>
+    <li><code>.venv/Scripts/python.exe -m app.bootstrap --help</code> shows the real options. If a command is missing (<strong>No module named</strong>), the plan did not create it: look at what the phases produced, or add it with a small <code>/plan</code> feature.</li>
+    <li>No <code>alembic.ini</code> in the folder? Then the app may create its own tables when it starts: skip command 1.</li>
+    <li>The demo data also contains one librarian; its output, or the project's README, says which e-mail and password it uses. If command 3 complains that the librarian already exists, that is not a problem with your setup.</li>
+    <li>No <code>app.demo_data</code>? Then your plan did not include it: create a few books, copies and members yourself through <code>/docs</code>.</li>
+  </ul>
+  <ul class="pontos">
+    <li><strong>Document</strong>: run <code>/bc-harness-py:ai-context --adopt</code> after the last phase; check that every command it documents exists.</li>
+    <li><strong>Evolve</strong>: run <code>/bc-harness-py:plan "Members and librarians can renew a loan once"</code>, then <code>/prepare</code>, then ralph with <code>--input .spec/features/&lt;slug&gt;/PHASES.md</code>.</li>
+  </ul>
+  <p><a href="#tabela-26">Table 26</a> gives sample answers for what /plan asks:</p>
+  <div class="tabela-bloco" id="tabela-26">
+    <p class="legenda"><b>Table 26 ·</b> What /plan asks, with sample answers</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 47%">What /plan asks</th><th>Sample answer</th></tr></thead>
+      <tbody>
+        <tr><td>Confirm the summary and acceptance criteria</td><td>Correct them until they say: renew once; the new due date is the old due date + 14; refused (409) if overdue, already renewed, or the member has an unpaid fee.</td></tr>
+        <tr><td>Q — Can a member renew on the due date itself?</td><td>Yes: a loan is overdue only from the day after its due date.</td></tr>
+        <tr><td>Q — Does the extra time count from the renewal date or the old due date?</td><td>From the old due date.</td></tr>
+        <tr><td>Q — Who may renew?</td><td>A member, for their own loans, and any librarian.</td></tr>
+        <tr><td>Q — What does the endpoint return?</td><td>The loan with the new due date and <code>renewed: true</code>; 409 with a <code>detail</code> when refused.</td></tr>
+        <tr><td>Confirm the phase decomposition</td><td>Check that every criterion has a task and a named test.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h3 id="s10-10">10.10 Expected results</h3>
+  <p><a href="#tabela-27">Table 27</a> lists them:</p>
+  <div class="tabela-bloco" id="tabela-27">
+    <p class="legenda"><b>Table 27 ·</b> Expected results at each stage</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 22%">Stage</th><th style="width: 40%">You should have</th><th>Signs of trouble</th></tr></thead>
+      <tbody>
+        <tr><td>Specify</td><td>Four documents in <code>.spec/init/</code>; no open question left that affects a rule; <code>/init</code> reports the chain fresh</td><td>Rules without numbers; a story with <strong>As an</strong> (the check counts <strong>As a</strong>); a stale document</td></tr>
+        <tr><td>Conventions</td><td><code>CLAUDE.md</code> = <code>AGENTS.md</code> with the rules of 10.6</td><td>Rules that repeat the environment block</td></tr>
+        <tr><td>Prepare</td><td>Verdict READY; <code>.venv</code>, <code>.claude/</code>, the environment block; one prompt per phase</td><td>NOT READY; the dry run extracts fewer phases than the plan has; a hook that never formats (plugin older than 0.3.6)</td></tr>
+        <tr><td>Each phase</td><td>A commit; the plan's test names present; suite, lint and boot all pass</td><td>No file changes; a renamed test; a summary that doesn't match what you count</td></tr>
+        <tr><td>Integrate</td><td>Every role completes one flow through <code>/docs</code></td><td>Works in tests, fails when run for real</td></tr>
+        <tr><td>Document and evolve</td><td><code>AGENTS.md</code> and <code>docs/agents/</code>; a renewal feature built the same way</td><td>Documented commands that don't exist</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h2 id="appendix-a">Appendix A — Answer sheet: Library Loans</h2>
+  <p><a href="#tabela-28">Table 28</a> is the answer sheet:</p>
+  <div class="tabela-bloco" id="tabela-28">
+    <p class="legenda"><b>Table 28 ·</b> Answer sheet for Library Loans</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 27%">Topic</th><th>Decision</th></tr></thead>
+      <tbody>
+        <tr><td>Purpose</td><td>An API for one small library to lend books to its members</td></tr>
+        <tr><td>Roles</td><td>librarian (staff, does everything); member (reads own data and the catalog)</td></tr>
+        <tr><td>Sign-in</td><td>E-mail + password, JWT bearer; first librarian via <code>python -m app.bootstrap --email --password</code></td></tr>
+        <tr><td>Catalog</td><td>Book: title, author, ISBN-13 (unique), year. Copy: barcode (unique), status available / on_loan / withdrawn</td></tr>
+        <tr><td>Members</td><td>Name, e-mail (unique), active flag; created by librarians</td></tr>
+        <tr><td>Lending</td><td>By a librarian; copy must be available; member active, no overdue loan, no unpaid fee, fewer than 3 active loans; due date = loan date + 14 days</td></tr>
+        <tr><td>Returning</td><td>By a librarian; copy becomes available; returning twice gets 409</td></tr>
+        <tr><td>Late fee</td><td>R$ 1.50 per day late, cap R$ 30.00 per loan, Decimal, half-up; days late = return date − due date; on the due date is not late; fee starts unpaid</td></tr>
+        <tr><td>Paying a fee</td><td>Outside the system; a librarian marks it paid</td></tr>
+        <tr><td>Member views</td><td>Own active loans with due dates, own history, own unpaid fees; catalog search by title or author with available-copy counts</td></tr>
+        <tr><td>Librarian views</td><td>Overdue loans with days late; any member's loans and fees; copies per book with status</td></tr>
+        <tr><td>Edge cases</td><td>Withdrawn copy can't be lent; copy on loan can't be withdrawn (409); member with active loans or unpaid fees can't be deactivated (409)</td></tr>
+        <tr><td>Not in the MVP</td><td>Reservations, renewals (added later with /plan), e-mail, payments, web interface, multiple branches</td></tr>
+        <tr><td>Demo data</td><td><code>python -m app.demo_data</code>: 1 librarian, 3 members, 5 books, 8 copies, one overdue loan</td></tr>
+        <tr><td>Stack</td><td>Python 3.12, FastAPI, SQLAlchemy 2, Alembic, SQLite, Pydantic v2, pytest, ruff, uvicorn</td></tr>
+        <tr><td>Renewal (later, /plan)</td><td>Once per loan; new due date = old due date + 14; refused (409) if overdue, already renewed or unpaid fee; member (own loans) or librarian</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h2 id="appendix-b">Appendix B — Glossary</h2>
+  <p><a href="#tabela-29">Table 29</a> is the glossary:</p>
+  <div class="tabela-bloco" id="tabela-29">
+    <p class="legenda"><b>Table 29 ·</b> Glossary, with the matching sections of the meta-harness tutorial</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 25%">Term</th><th style="width: 55%">Meaning</th><th>Meta-harness</th></tr></thead>
+      <tbody>
+        <tr><td>bc-harness</td><td>The Beer and Code harness, installed as the Claude Code plugin <code>bc-harness-py</code> (this guide, §1.1)</td><td>§1</td></tr>
+        <tr><td>Agent</td><td>An LLM in a loop with tools</td><td>§1</td></tr>
+        <tr><td>Context window</td><td>How much the model can see at once</td><td>§5.3</td></tr>
+        <tr><td>Fresh session</td><td>A session that starts with an empty context</td><td>§1, §6</td></tr>
+        <tr><td>Harness</td><td>Context, tools, loop and checks around the model</td><td>§1</td></tr>
+        <tr><td>Meta-harness</td><td>A harness that generates each project's harness</td><td>§1</td></tr>
+        <tr><td>Generic / per-project harness</td><td>The plugin itself / what it builds for one repository</td><td>§1</td></tr>
+        <tr><td>Slash command</td><td><code>/name args</code>, e.g. <code>/bc-harness-py:prepare</code></td><td>Appendix A</td></tr>
+        <tr><td>Plugin, marketplace</td><td>A package of commands and agents / the catalog it is installed from</td><td>§3</td></tr>
+        <tr><td>Subagent</td><td>A separate agent with its own context; returns a short result</td><td>§5.3</td></tr>
+        <tr><td>Hook</td><td>A command run on an event, e.g. after every edit (<code>PostToolUse</code>)</td><td>§5.3</td></tr>
+        <tr><td>CLAUDE.md / AGENTS.md</td><td>Standing instructions every session reads</td><td>§5.1</td></tr>
+        <tr><td>Router / inspector / writer</td><td>Delegate, audit read-only, then write after approval</td><td>§5.2</td></tr>
+        <tr><td>Self-check</td><td>A command checking its own output until green</td><td>§4</td></tr>
+        <tr><td>Stamp, stale</td><td>Input checksums on line 3; a document whose inputs changed</td><td>§4</td></tr>
+        <tr><td>Acceptance criterion</td><td>A testable statement of what a story must do</td><td>§4.2</td></tr>
+        <tr><td>MVP cut</td><td>Where the first release ends</td><td>§3</td></tr>
+        <tr><td>Phase</td><td>One <code>## Phase N: Title</code> block of the plan</td><td>§4.4, §6</td></tr>
+        <tr><td>ralph</td><td>The loop that runs one phase per fresh session and gates it</td><td>§6</td></tr>
+        <tr><td>Gates G0–G3</td><td>Engine finished · files changed · suite green · review</td><td>§6</td></tr>
+        <tr><td>Fix cycle</td><td>A retry in a fresh session with the real failure</td><td>§6</td></tr>
+        <tr><td>Dry run</td><td>Split the plan and build prompts without running anything</td><td>§5.5</td></tr>
+        <tr><td>Environment block</td><td><code>&lt;bc-harness-env&gt;</code> in AGENTS.md, written by /prepare</td><td>§5.3</td></tr>
+        <tr><td>testpaths</td><td>Where pytest looks for tests</td><td>§5.6</td></tr>
+        <tr><td>Formatter drift</td><td>Files that disagree with the formatter's configuration</td><td>§5.6</td></tr>
+        <tr><td>Worktree</td><td>A second checkout of the same git repository</td><td>§8</td></tr>
+        <tr><td>Route upstream</td><td>Fix a gap in the spec, not only in the code</td><td>§7</td></tr>
+        <tr><td>SPEC / PLAN / PHASES</td><td>What /plan writes for one feature</td><td>§11</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <h2 id="appendix-c">Appendix C — Answers</h2>
+  <p><a href="#tabela-30">Table 30</a> gives the answers:</p>
+  <div class="tabela-bloco" id="tabela-30">
+    <p class="legenda"><b>Table 30 ·</b> Answers to the questions</p>
+    <table class="tabela">
+      <thead><tr><th style="width: 14%">Question</th><th>Answer</th></tr></thead>
+      <tbody>
+        <tr><td>Q1.1</td><td>Any two of: rules guessed, context lost, test results not checked, nothing written down.</td></tr>
+        <tr><td>Q1.2</td><td>The agent may have run a different command, only some tests, or weakened a test; only a run outside its session proves it.</td></tr>
+        <tr><td>Q2.1</td><td>The prompt, the instructions files, every file it read, every tool output and its own earlier messages.</td></tr>
+        <tr><td>Q2.2</td><td>A fresh session isn't affected by details dropped from a full context, and everything it needs must come from files — so the files are kept complete.</td></tr>
+        <tr><td>3 Try it</td><td>(a) overconfident report — 40, not 42; (b) hallucination — a library the project doesn't have; (c) gaming the tests — the expectation was changed instead of the code.</td></tr>
+        <tr><td>Q3.1</td><td>The overconfident report (and an agent running the wrong command).</td></tr>
+        <tr><td>Q3.2</td><td>Any two of: bugs no test expresses, an unstated rule guessed consistently, a partial phase reported honestly but accepted, a missing test.</td></tr>
+        <tr><td>Q4.1</td><td>Its long output stays in the subagent's context; the main session gets only PASS/FAIL.</td></tr>
+        <tr><td>Q4.2</td><td>PostToolUse after Edit or Write; exit code 2 sends the hook's error output back to the agent.</td></tr>
+        <tr><td>Q5.1</td><td>ralph is the loop; your review is a check (gate 3).</td></tr>
+        <tr><td>Q5.2</td><td>So nothing is written before you see the findings and approve one set of changes.</td></tr>
+        <tr><td>Q6.1</td><td>It names the situation (the input or starting state) and the exact result you can observe (a status code, a stored value, a number), so two people would write the same test and agree on whether it passes. Words like gracefully, properly or quickly fail: nobody can say what output they mean. Bad: “handles limits gracefully”. Good: “a member with 3 active loans who borrows a 4th copy gets 409, and no loan is created”.</td></tr>
+        <tr><td>Q6.2</td><td>It reports the stories, schema and plan as stale and runs the first stale command.</td></tr>
+        <tr><td>Q7.1</td><td>A correct phase that was already implemented changes nothing, and a phase can change files and still be wrong.</td></tr>
+        <tr><td>Q7.2</td><td>Tests only check what someone wrote a test for; rules, payloads and honesty of the report need a reader.</td></tr>
+        <tr><td>Q8.1</td><td>Packages and versions differ between interpreters; the wrong one can pass or fail for reasons unrelated to the code.</td></tr>
+        <tr><td>Q8.2</td><td>Files named like tests that aren't tests (e.g. live scripts) being collected and run by gate 2.</td></tr>
+        <tr><td>Q8.3</td><td>In-process tests never go through a browser, which is what enforces CORS.</td></tr>
+        <tr><td>9 Try it</td><td>(a) code bug: fix + test + CLAUDE.md rule; (b) spec gap: route upstream; (c) environment: re-run /prepare; (d) the agent asked: decide and record it in the spec; (e) gaming the tests: restore the test, fix the code.</td></tr>
+        <tr><td>Q9.1</td><td>The code, a regression test, and a rule in CLAUDE.md (plus the description if the owner had to decide the policy).</td></tr>
+        <tr><td>Q9.2</td><td>Phases run unattended with full permissions; code that loads it could reach real databases or services.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</article>
+<script src="documento.js"></script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+/*
+ * Design system de slides Coder Ivy
+ * Medido no deck do marketing de novembro de 2026 (16:9, 960 x 540 pt).
+ *
+ * Canvas: cada slide tem 1920 x 1080 px. Na impressão, `zoom` reduz o slide para 1280 x 720 px,
+ * que viram 960 x 540 pt no PDF. Todas as medidas deste arquivo estão em px do canvas.
+ * Fontes: Red Hat Display (títulos e números) e Red Hat Text (texto), em assets/fonts (licença OFL,
+ * em assets/fonts/OFL.txt). Ficam dentro do pacote para o PDF sair certo mesmo sem internet.
+ */
+@font-face { font-family: 'Red Hat Display'; src: url('assets/fonts/RedHatDisplay-Variable.ttf') format('truetype'); font-weight: 300 900; font-style: normal; }
+@font-face { font-family: 'Red Hat Text';    src: url('assets/fonts/RedHatText-Variable.ttf') format('truetype');    font-weight: 300 700; font-style: normal; }
+@font-face { font-family: 'Red Hat Mono';    src: url('assets/fonts/RedHatMono-Variable.ttf') format('truetype');    font-weight: 300 700; font-style: normal; }
+
+:root {
+  /* Cores da marca */
+  --ci-navy: #0B1F5C;            /* títulos, negrito, título de cartão */
+  --ci-blue: #1D55C4;            /* sobretítulo, números, links, barras, ícones */
+  --ci-cyan: #0AB0C4;            /* fim do gradiente de destaque */
+
+  /* Texto em fundo claro */
+  --ci-text: #5F6670;            /* texto corrido, cartões, passos, notas */
+  --ci-text-strong: #3A4150;     /* lead da capa */
+  --ci-ink: #24282F;             /* células de tabela */
+  --ci-muted: #8A9099;           /* rodapé, número de página, legenda secundária */
+
+  /* Superfícies */
+  --ci-bg: #F5F5F5;              /* fundo de conteúdo (sob bg-conteudo.png) */
+  --ci-bg-cover: #EBEBEB;        /* fundo da capa (sob bg-capa.png) */
+  --ci-white: #FFFFFF;           /* cartões, tabela, checklist, telas */
+  --ci-line: #D9DDE3;            /* linhas de tabela e divisórias */
+  --ci-table-head: #EEF2F8;      /* cabeçalho de tabela */
+  --ci-check-bg: #E8EEF9;        /* círculo do ícone de check */
+
+  /* Texto sobre o fundo azul cheio */
+  --ci-on-blue: #FFFFFF;         /* títulos */
+  --ci-on-blue-soft: #DCE5F4;    /* texto corrido */
+  --ci-on-blue-eyebrow: #DADFEA; /* sobretítulo */
+  --ci-on-blue-muted: #BACBE9;   /* rodapé e número de página */
+
+  /* Gradientes */
+  --ci-gradient: radial-gradient(ellipse 55% 65% at 100% 100%, #0AB3C6 0%, rgba(10, 179, 198, 0) 100%),
+                 linear-gradient(130deg, #061C56 0%, #1749B2 40%, #1A56BD 75%, #185EBD 100%);
+  --ci-accent-gradient: linear-gradient(135deg, #1D55C4 0%, #0AB0C4 100%);   /* círculos de passo */
+  --ci-accent-gradient-h: linear-gradient(90deg, #1C59C4 0%, #0AB0C4 100%);  /* faixa da linha do tempo */
+
+  /* Forma */
+  --ci-radius: 16px;             /* cartões, tabela, checklist */
+  --ci-radius-photo: 20px;       /* fotos */
+  --ci-radius-phone: 28px;       /* telas de celular */
+  --ci-shadow: 0 8px 24px rgba(11, 31, 92, 0.08);
+  --ci-shadow-media: 0 18px 40px rgba(11, 31, 92, 0.18);
+
+  /* Grade */
+  --ci-margin: 112px;            /* margem esquerda e direita */
+  --ci-top: 72px;                /* topo do sobretítulo */
+  --ci-gap: 32px;                /* entre cartões de 2 ou 3 colunas */
+  --ci-gap-tight: 24px;          /* entre cartões de 4 colunas, pontos e fotos */
+}
+
+/* ---------- Página e slide ---------- */
+@page { size: 1280px 720px; margin: 0; }
+html, body { margin: 0; padding: 0; }
+body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@media screen {
+  body { background: #7D838E; padding: 32px 0; }
+  .slide { margin: 0 auto 48px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); }
+}
+
+.slide {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: var(--ci-top) var(--ci-margin) 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ci-bg) url(assets/bg-conteudo.png) center / cover no-repeat;
+  font-family: 'Red Hat Text', Arial, sans-serif;
+  color: var(--ci-text);
+  zoom: 0.66666;               /* 1920 x 1080 -> 1280 x 720 px = 960 x 540 pt */
+  break-after: page;
+}
+.slide:last-child { break-after: auto; }
+.slide * { box-sizing: border-box; }
+.slide h1, .slide h2, .slide h3, .slide p, .slide figure { margin: 0; }
+.slide.cover { background: var(--ci-bg-cover) url(assets/bg-capa.png) center / cover no-repeat; }
+.slide.blue { background: var(--ci-gradient); color: var(--ci-on-blue-soft); }
+
+/* ---------- Tipografia ---------- */
+.eyebrow {
+  font: 700 20px/1.2 'Red Hat Display', Arial, sans-serif;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ci-blue);
+  margin-bottom: 10px;
+}
+.title { font: 700 56px/1.15 'Red Hat Display', Arial, sans-serif; letter-spacing: -1px; color: var(--ci-navy); max-width: 1100px; }
+.cover-title, .chapter-title { font: 400 96px/1.08 'Red Hat Display', Arial, sans-serif; letter-spacing: -1px; color: var(--ci-navy); }
+.statement-title { font: 400 84px/1.12 'Red Hat Display', Arial, sans-serif; letter-spacing: -1px; color: var(--ci-on-blue); }
+.lead { font: 400 31px/1.5 'Red Hat Text', Arial, sans-serif; color: var(--ci-text-strong); }
+.body { font: 400 27px/1.5 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); }
+.note { font: 400 24px/1.45 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); }
+.slide strong, .slide b { font-weight: 700; color: var(--ci-navy); }
+.slide a, .slide .link { font-weight: 500; color: var(--ci-blue); text-decoration: none; }
+
+.blue .eyebrow { color: var(--ci-on-blue-eyebrow); }
+.blue .title { font-weight: 500; color: var(--ci-on-blue); }
+.blue .chapter-title { color: var(--ci-on-blue); }
+.blue .lead { color: var(--ci-on-blue-soft); }
+.blue strong, .blue b { color: var(--ci-on-blue); }
+
+/* ---------- Rodapé (todos os slides, menos capa e capítulo) ---------- */
+.footer {
+  position: absolute;
+  left: var(--ci-margin);
+  right: var(--ci-margin);
+  bottom: 50px;
+  display: flex;
+  justify-content: space-between;
+  font: 400 21px/1.2 'Red Hat Text', Arial, sans-serif;
+  color: var(--ci-muted);
+}
+.blue .footer { color: var(--ci-on-blue-muted); }
+
+/* ---------- Capa ---------- */
+.cover .logo { position: absolute; left: var(--ci-margin); top: 90px; height: 70px; width: auto; }
+.cover .cover-text { position: absolute; left: var(--ci-margin); top: 300px; width: 960px; }
+.cover .eyebrow { margin-bottom: 26px; }
+.cover .lead { margin-top: 34px; width: 900px; }
+.cover .cover-media { position: absolute; left: 1110px; top: 304px; display: flex; gap: 28px; align-items: flex-start; }
+.cover-media > * { width: 222px; height: 392px; border-radius: var(--ci-radius-photo); box-shadow: var(--ci-shadow-media); object-fit: cover; }
+.cover-media > :nth-child(odd) { margin-top: 70px; }   /* a do meio fica 70 px mais alta */
+
+/* ---------- Afirmação e capítulo (fundo azul cheio, bloco centralizado na vertical) ---------- */
+.statement, .chapter { justify-content: center; padding-bottom: 110px; }
+.statement .statement-title { max-width: 1520px; }
+.statement .lead { margin-top: 40px; max-width: 1450px; }
+.chapter .eyebrow { margin-bottom: 24px; }
+.chapter .lead { margin-top: 40px; max-width: 1300px; }
+
+/* ---------- Área de conteúdo: começa em y = 240 ---------- */
+.content { margin-top: 72px; display: flex; flex-direction: column; gap: 28px; }
+.split { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 64px; }
+
+/* Pontos: cartões empilhados com barra azul à esquerda */
+.points { display: flex; flex-direction: column; gap: var(--ci-gap-tight); width: 900px; }
+.point { background: var(--ci-white); border-radius: var(--ci-radius); box-shadow: var(--ci-shadow); border-left: 6px solid var(--ci-blue); padding: 30px 40px 32px; }
+.point h3 { font: 600 34px/1.25 'Red Hat Display', Arial, sans-serif; color: var(--ci-navy); margin-bottom: 10px; }
+.point p { font: 400 27px/1.45 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); }
+
+/* Cartões numerados: 2 a 4 colunas, mesma altura */
+.cards { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--ci-gap); }
+.cards.four { gap: var(--ci-gap-tight); }
+.card { background: var(--ci-white); border-radius: var(--ci-radius); box-shadow: var(--ci-shadow); padding: 44px 40px; display: flex; flex-direction: column; gap: 16px; min-height: 600px; }
+.card .num { font: 400 56px/1 'Red Hat Display', Arial, sans-serif; color: var(--ci-blue); margin-bottom: 14px; }
+.card h3 { font: 600 34px/1.25 'Red Hat Display', Arial, sans-serif; color: var(--ci-navy); }
+.card p { font: 400 27px/1.5 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); }
+.card p.note { font-size: 24px; }
+
+/* Passos: círculo numerado com gradiente + uma frase */
+.steps { display: flex; flex-direction: column; gap: 34px; width: 960px; }
+.step { display: flex; gap: 28px; align-items: flex-start; }
+.step .n { flex: none; width: 58px; height: 58px; border-radius: 50%; background: var(--ci-accent-gradient); color: #FFFFFF; font: 500 30px/58px 'Red Hat Display', Arial, sans-serif; text-align: center; }
+.step p { font: 400 30px/1.45 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); padding-top: 7px; }
+
+/* Tabela */
+.ci-table { width: 100%; border-collapse: collapse; background: var(--ci-white); }
+.ci-table th, .ci-table td { border: 2px solid var(--ci-line); padding: 18px 22px; text-align: left; vertical-align: top; font: 400 27px/1.35 'Red Hat Text', Arial, sans-serif; color: var(--ci-ink); }
+.ci-table th { background: var(--ci-table-head); font-weight: 600; color: var(--ci-navy); }
+.ci-table .idx { width: 70px; text-align: center; color: var(--ci-muted); }
+
+/* Checklist: itens dentro de um cartão branco */
+.checklist { background: var(--ci-white); border-radius: var(--ci-radius); box-shadow: var(--ci-shadow); padding: 48px 56px; display: flex; flex-direction: column; gap: 34px; }
+.check { display: flex; gap: 24px; align-items: flex-start; }
+.check .icon { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--ci-check-bg); display: flex; align-items: center; justify-content: center; margin-top: 5px; }
+.check p { font: 400 28px/1.5 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); }
+
+/* Linha do tempo: cartões com faixa de gradiente no topo */
+.timeline { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 28px; }
+.moment { background: var(--ci-white); border-radius: var(--ci-radius); box-shadow: var(--ci-shadow); overflow: hidden; min-height: 500px; }
+.moment::before { content: ""; display: block; height: 8px; background: var(--ci-accent-gradient-h); }
+.moment .inner { padding: 36px 32px; display: flex; flex-direction: column; gap: 16px; }
+.moment h3 { font: 600 32px/1.25 'Red Hat Display', Arial, sans-serif; color: var(--ci-navy); }
+.moment p { font: 400 26px/1.45 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); }
+
+/* Mídia */
+.phone { display: block; border-radius: var(--ci-radius-phone); border: 5px solid #16181D; box-shadow: var(--ci-shadow-media); object-fit: cover; overflow: hidden; background: #FFFFFF; }
+.photo { display: block; border-radius: var(--ci-radius-photo); box-shadow: var(--ci-shadow-media); object-fit: cover; overflow: hidden; }
+.figure { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.caption { font: 400 24px/1.35 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); text-align: center; }
+.caption strong { display: block; font: 600 28px/1.3 'Red Hat Display', Arial, sans-serif; color: var(--ci-navy); }
+
+/* Galeria: até 7 fotos lado a lado, legenda alinhada à esquerda */
+.gallery { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--ci-gap-tight); }
+.gallery figure { display: flex; flex-direction: column; gap: 18px; }
+.gallery .photo { width: 100%; height: 400px; }
+.gallery figcaption { font: 400 21px/1.35 'Red Hat Text', Arial, sans-serif; color: var(--ci-muted); }
+.gallery figcaption strong { display: block; font: 600 22px/1.3 'Red Hat Display', Arial, sans-serif; color: var(--ci-navy); }
+
+/* Fluxo: telas em sequência com seta azul entre elas */
+.flow { display: flex; align-items: flex-start; justify-content: center; gap: 44px; }
+.flow .arrow { flex: none; margin-top: 280px; }

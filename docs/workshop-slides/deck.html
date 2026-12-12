@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>bc-harness Workshop</title>
+<link rel="stylesheet" href="slides.css">
+<style>
+  /* Deck-only adjustments (the skill's slides.css is not edited). */
+  .cover .note { margin-top: 28px; width: 900px; }
+
+  /* Media slides: the figure fills the content area, which ends at y 960 */
+  .slide.media .content { flex: 1 1 auto; min-height: 0; margin-bottom: 120px; align-items: center; justify-content: flex-start; }
+  .slide.media .content .photo { width: auto; max-width: 100%; object-fit: contain; background: #FFFFFF; }
+  .card .link, .check .link, .note .link, .point .link, .step .link, .nw { white-space: nowrap; }
+
+  /* Cards that hold a list: one line per item */
+  .card.list { gap: 14px; }
+  .card.list h3 { margin-bottom: 8px; }
+  .cards.short .card { min-height: 0; }
+  .card .num.word { font-size: 56px; }
+
+  /* Inline arrow and cross, drawn in SVG (Red Hat has neither glyph) */
+  .arr { display: inline-block; vertical-align: middle; margin: 0 6px; position: relative; top: -2px; }
+
+  /* Install commands inside a card */
+  .code-lines { display: flex; flex-direction: column; gap: 2px; }
+  .code-lines p { font: 400 24px/1.45 'Red Hat Text', Arial, sans-serif; color: var(--ci-text); }
+  .code-lines .gap { height: 18px; }
+
+  /* Gates: four compact cards under the figure */
+  .gates-fig { display: flex; justify-content: center; }
+  .gates-fig img { height: 440px; width: auto; }
+  .cards.four.gates .card { min-height: 0; padding: 28px 32px; gap: 8px; }
+  .cards.four.gates .card .num { margin-bottom: 0; }
+
+  /* Run / review / decide beside the checklist */
+  .flow-steps { width: 560px; flex: none; }
+  .flow-steps .steps { width: 560px; }
+  .split .checklist { flex: 1 1 auto; padding: 40px 48px; gap: 26px; }
+  .checklist h3 { font: 600 34px/1.25 'Red Hat Display', Arial, sans-serif; color: var(--ci-navy); }
+
+  /* Two tables side by side */
+  .table-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: start; }
+
+  /* Closing: first commands */
+  .blue .content .label { font: 600 34px/1.25 'Red Hat Display', Arial, sans-serif; color: var(--ci-on-blue); margin-top: 12px; }
+  .blue .cards.short .card { padding: 36px 40px; }
+</style>
+</head>
+<body>
+
+<!-- 1 · original slide 1 -->
+<section class="slide cover">
+  <!-- notes: Welcome. Everyone brings an idea: a toy project, or a change to the code they work on. By the end, you will have built it with the bc-harness, one phase at a time, reviewing each phase yourself. -->
+  <img class="logo" src="assets/logo-coder-ivy.png" alt="Coder Ivy">
+  <div class="cover-text">
+    <p class="eyebrow">Hands-on workshop · bc-harness-py</p>
+    <h1 class="cover-title">bc-harness<br>Workshop</h1>
+    <p class="lead">Bring an idea. Pick a track. Build it phase by phase.</p>
+    <p class="note">bc-harness plugin 0.13.0 · handout: bc-harness-Workshop-Guide.docx</p>
+  </div>
+</section>
+
+<!-- 2 · original slide 2 -->
+<section class="slide">
+  <!-- notes: Four steps. The idea is yours; the track tells you which commands to run; ralph builds; you review. -->
+  <p class="eyebrow">Introduction · This session</p>
+  <h2 class="title">How this session works</h2>
+  <div class="content">
+    <div class="cards four">
+      <div class="card"><span class="num">1</span><h3>Bring an idea</h3><p>A toy project, or a change to the code you work on</p></div>
+      <div class="card"><span class="num">2</span><h3>Pick a track</h3><p>A: new project · B: unprepared code · C: prepared code</p></div>
+      <div class="card"><span class="num">3</span><h3>Build phase by phase</h3><p>ralph implements one phase per fresh agent session</p></div>
+      <div class="card"><span class="num">4</span><h3>Review every phase</h3><p>Gates check a lot — you check what they cannot see</p></div>
+    </div>
+    <p class="note">The full process guide, <span class="link">meta-harness-Tutorial.docx</span>, explains every step in depth.</p>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>2</span></div>
+</section>
+
+<!-- 3 · original slide 3 -->
+<section class="slide blue chapter">
+  <!-- notes: Five minutes of ideas before the hands-on part. -->
+  <p class="eyebrow">Chapter 1</p>
+  <h1 class="chapter-title">The bc-harness in five minutes</h1>
+  <p class="lead">Why a harness, the pieces, and how ralph checks a phase</p>
+</section>
+
+<!-- 4 · original slide 4 -->
+<section class="slide">
+  <!-- notes: Left alone on a vague request, a coding agent is fast but unreliable. The harness does not make the agent smarter; it changes the process around it: spec first, small phases, gates it runs itself, and your review. -->
+  <p class="eyebrow">Chapter 1 · Why a harness</p>
+  <h2 class="title">An agent alone guesses — a harness puts rails around it</h2>
+  <div class="content">
+    <div class="cards short">
+      <div class="card list"><h3>Left alone, an agent…</h3>
+        <p>guesses when the request is vague</p>
+        <p>skips the parts it finds hard</p>
+        <p>reports success anyway</p>
+      </div>
+      <div class="card list"><h3>The bc-harness…</h3>
+        <p>writes a <b>specification</b> with you first</p>
+        <p>splits the work into small <b>phases</b></p>
+        <p>builds one phase per fresh session (<b>ralph</b>)</p>
+        <p>checks each phase with <b>gates it runs itself</b></p>
+        <p>leaves the <b>review</b> to you</p>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>4</span></div>
+</section>
+
+<!-- 5 · original slide 5, part 1 of 2 -->
+<section class="slide">
+  <!-- notes: A chat assistant can write the same code; what it does not give you is the process around the code. Six differences. Decisions live in files every session reads, not in a conversation that scrolls away. The production layers - the invisible stack - get an explicit decision, per project and per feature. ralph checks each phase itself: the suite, the named tests, an independent verifier. -->
+  <p class="eyebrow">Chapter 1 · Harness and chat · 1 of 2</p>
+  <h2 class="title">What a harness adds to an AI chat</h2>
+  <div class="content">
+    <div class="cards">
+      <div class="card"><span class="num">1</span><h3>Decisions kept in files</h3><p>The spec, stories, schema and plan are files that every session reads first. Nothing depends on what a chat still remembers.</p><p class="note"><b>In a chat:</b> decisions scroll away or get summarised.</p></div>
+      <div class="card"><span class="num">2</span><h3>Invisible stack, decided</h3><p>All 12 production layers get a decision: for the project in /init, for each feature in /plan (slide 7).</p><p class="note"><b>In a chat:</b> only the layers you think to ask about.</p></div>
+      <div class="card"><span class="num">3</span><h3>Checks it runs itself</h3><p>ralph runs your test suite, checks that the tests the plan named exist, and has a second session verify every task.</p><p class="note"><b>In a chat:</b> "all tests pass", on the agent's word.</p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>5</span></div>
+</section>
+
+<!-- 6 · original slide 5, part 2 of 2 -->
+<section class="slide">
+  <!-- notes: (continued) Every phase starts a fresh session, so a long thread never drifts. The budget, discovered work and scope warnings come back to you as decisions. And every step leaves a log, a summary and a commit you can review or undo. -->
+  <p class="eyebrow">Chapter 1 · Harness and chat · 2 of 2</p>
+  <h2 class="title">What a harness adds to an AI chat</h2>
+  <div class="content">
+    <div class="cards">
+      <div class="card"><span class="num">4</span><h3>A fresh session per phase</h3><p>Each phase starts clean, with the project's rules, the spec and only its own tasks. Nothing drifts over a long thread.</p><p class="note"><b>In a chat:</b> one long thread that drifts as it grows.</p></div>
+      <div class="card"><span class="num">5</span><h3>Your scope, your budget</h3><p>The appetite, discovered work and scope warnings stop and ask you; every phase shows what it cost.</p><p class="note"><b>In a chat:</b> the scope grows without anyone deciding.</p></div>
+      <div class="card"><span class="num">6</span><h3>A trail you can review</h3><p>Phase logs, a session summary and one git commit per phase: every step can be checked, explained or undone.</p><p class="note"><b>In a chat:</b> a transcript, if you saved it.</p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>6</span></div>
+</section>
+
+<!-- 7 · original slide 6 -->
+<section class="slide media">
+  <!-- notes: After CEIA-UFG, IA Generativa no Desenvolvimento de Software, page 9. A prototype is a frontend and a backend, and there an AI assistant seems to do almost everything. Production needs ten more layers - authentication, deploy, CI/CD, security, rate limiting, cache, scale, observability, recovery. The report finds that writing code takes 11% of a developer's time (page 8) and places the other 89% in this invisible stack. A chat only covers the layers you think to ask about. The harness asks about all twelve: /init records a decision for each one for the whole project, in, deferred or n/a with a reason; since plugin 0.10.0 /plan checks each feature against them at the acceptance-criteria checkpoint; and the stories, tasks and a final system-verification phase build and test every layer kept in, checked by ralph's gates like any other task. -->
+  <p class="eyebrow">Chapter 1 · The invisible stack</p>
+  <h2 class="title">The invisible stack: most of the work is not the code</h2>
+  <div class="content">
+    <img class="photo" style="height:650px" src="fig/brand-invisible-stack.png" alt="The invisible stack: a prototype's two layers against production's twelve, and where the harness decides, plans and verifies them">
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>7</span></div>
+</section>
+
+<!-- 8 · original slide 7 -->
+<section class="slide media">
+  <!-- notes: Blue boxes are what the harness does; amber is what only you can do. A gap found while building goes back to the spec and returns as a new phase. -->
+  <p class="eyebrow">Chapter 1 · The stages</p>
+  <h2 class="title">The stages — the harness writes and checks, you decide</h2>
+  <div class="content">
+    <img class="photo" style="height:650px" src="fig/brand-stages.png" alt="The stages of the bc-harness process">
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>8</span></div>
+</section>
+
+<!-- 9 · original slide 8 -->
+<section class="slide media">
+  <!-- notes: Three places. In Claude Code, the plugin: four commands are routers that ask you, delegate and check the result on disk; eight subagents own the content — inspectors read, writers write; /init's steps interview you and write directly. A venv-guard hook keeps every session on the project's own Python. In a terminal, outside Claude Code, ralph.py splits the plan, starts a fresh claude -p session per phase and judges it with gates it runs itself; a red gate starts a fix cycle. Everything lands in your project as files: the spec, the context tree, the tooling from /prepare, ralph's working folder, and the code with one commit per phase. Nothing is hidden in a server: what the agents know is what is in those files. -->
+  <p class="eyebrow">Chapter 1 · Architecture</p>
+  <h2 class="title">How it is built — the plugin, ralph and your project's files</h2>
+  <div class="content">
+    <img class="photo" style="height:650px" src="fig/brand-architecture.png" alt="Architecture of the bc-harness: Claude Code commands and subagents, ralph.py in a terminal, and the project files each writes">
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>9</span></div>
+</section>
+
+<!-- 10 · original slide 9 -->
+<section class="slide">
+  <!-- notes: Four slash commands inside Claude Code, and ralph, a Python script you start from a terminal. -->
+  <p class="eyebrow">Chapter 1 · The pieces</p>
+  <h2 class="title">Five pieces you will use</h2>
+  <div class="content">
+    <table class="ci-table">
+      <tr><th class="idx">#</th><th style="width:400px">Piece</th><th style="width:470px">Writes</th><th>What it does</th></tr>
+      <tr><td class="idx">1</td><td><span class="link">/init</span></td><td><span class="link">.spec/init/</span></td><td>Interviews you about a new project; derives stories, schema and a phase plan</td></tr>
+      <tr><td class="idx">2</td><td><span class="link">/plan "&lt;change&gt;"</span></td><td><span class="link">.spec/features/&lt;slug&gt;/</span></td><td>Turns one change into a formal spec and a phase plan — never code</td></tr>
+      <tr><td class="idx">3</td><td><span class="link">/ai-context</span></td><td><span class="link">AGENTS.md · docs/agents/</span></td><td>Reads the code as it is and documents it for the agents (needs git)</td></tr>
+      <tr><td class="idx">4</td><td><span class="link">/prepare</span></td><td><span class="link">.venv · .claude/</span></td><td>Audits the repo; with your approval sets up environment, tests, tooling; dry-runs the plan</td></tr>
+      <tr><td class="idx">5</td><td><span class="link">ralph.py</span></td><td>the code</td><td>Runs the plan: one phase per fresh session, gates, fix cycles</td></tr>
+    </table>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>10</span></div>
+</section>
+
+<!-- 11 · original slide 10 -->
+<section class="slide">
+  <!-- notes: A red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts. G3 is new in 0.7: a second session reads the code and rules on every task. With --verify auto it runs whenever G0 to G2 are not enough on their own. -->
+  <p class="eyebrow">Chapter 1 · The gates</p>
+  <h2 class="title">ralph checks every phase with four gates</h2>
+  <div class="content">
+    <div class="gates-fig"><img class="photo" src="fig/brand-gates.png" alt="How ralph validates each phase"></div>
+    <div class="cards four gates">
+      <div class="card"><span class="num">G0</span><p>Did the session really finish?</p></div>
+      <div class="card"><span class="num">G1</span><p>Did it write anything? (a signal only)</p></div>
+      <div class="card"><span class="num">G2</span><p>Does the test suite pass — run by ralph itself?</p></div>
+      <div class="card"><span class="num">G3</span><p>Is each task really in the code? (independent verifier)</p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>11</span></div>
+</section>
+
+<!-- 12 · original slide 11 -->
+<section class="slide blue chapter">
+  <!-- notes: Ideally participants did this before the day. Check it at the start. -->
+  <p class="eyebrow">Chapter 2</p>
+  <h1 class="chapter-title">Before the session</h1>
+  <p class="lead">Twenty minutes, once — nothing in the tracks works without it</p>
+</section>
+
+<!-- 13 · original slide 12 -->
+<section class="slide">
+  <!-- notes: Claude Code must be signed in, not just installed. Tracks B and C need git, and /ai-context refuses to run without a repository. After installing the plugin, restart Claude Code and type /bc-harness-py: to see the commands. -->
+  <p class="eyebrow">Chapter 2 · Setup</p>
+  <h2 class="title">Set up once, before the day</h2>
+  <div class="content split">
+    <div class="checklist" style="flex:1 1 auto">
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Claude Code, signed in</b>: <span class="link">claude auth status</span> shows "loggedIn": true</p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Python 3.12 or newer</b>: <span class="link">py --version</span></p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Git (Git Bash on Windows)</b>: <span class="link">git --version</span></p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>The bc-harness plugin</b>: type <span class="link">/bc-harness-py:</span> to see init, plan, prepare, ai-context</p></div>
+    </div>
+    <div class="card" style="width:720px;flex:none;min-height:0">
+      <h3>Install Claude Code + plugin</h3>
+      <div class="code-lines">
+        <p># Windows (PowerShell)</p>
+        <p class="link">irm https://claude.ai/install.ps1 | iex</p>
+        <p># macOS, Linux or WSL</p>
+        <p class="link">curl -fsSL https://claude.ai/install.sh | bash</p>
+        <div class="gap"></div>
+        <p># then, on any system: sign in</p>
+        <p class="link">claude auth login</p>
+        <div class="gap"></div>
+        <p class="link">claude plugin marketplace add<br>&nbsp;&nbsp;coderivy-ai/bc-harness-py</p>
+        <p class="link">claude plugin install<br>&nbsp;&nbsp;bc-harness-py@beer-and-code</p>
+      </div>
+      <p class="note">Private repo: you need access. Then restart Claude Code.</p>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>13</span></div>
+</section>
+
+<!-- 14 · original slide 13 -->
+<section class="slide">
+  <!-- notes: The ralph command: /prepare prints it at the end with the real paths, so participants rarely need to know where ralph.py lives. It lives in the installed plugin: ~/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py. Safety: ralph's sessions run unattended with full permissions. -->
+  <p class="eyebrow">Chapter 2 · Before you start</p>
+  <h2 class="title">Three things to know before you start</h2>
+  <div class="content">
+    <div class="cards short">
+      <div class="card"><span class="num">1</span><h3>Commands are namespaced</h3><p>You type <span class="link">/bc-harness-py:init</span>, <span class="link">/bc-harness-py:plan</span>… — the slides shorten them to <span class="link">/init</span>, <span class="link">/plan</span>.</p></div>
+      <div class="card"><span class="num">2</span><h3>/prepare prints the ralph command</h3><p>It ends with the exact command for your project. Copy it — no need to find <span class="link">ralph.py</span> yourself.</p></div>
+      <div class="card"><span class="num">3</span><h3>ralph runs in its own terminal</h3><p>Outside Claude Code: ralph starts its own sessions. One terminal for ralph, Claude Code in another.</p></div>
+    </div>
+    <div class="point"><p><b>ralph's sessions run unattended with full permissions.</b> Use a toy folder or a <b>feature branch</b> — never <span class="link">main</span> — and keep real secrets (<span class="link">.env</span> files the code loads) out of the folder.</p></div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>14</span></div>
+</section>
+
+<!-- 15 · original slide 14 -->
+<section class="slide">
+  <!-- notes: Run the harness in the terminal, and keep a Claude Desktop session open beside it for the whole change. Before /init or /plan, ask it to read the code and draft the description, with criteria you can check and a small appetite. After every ralph --step, copy the terminal output into a file and ask it to check the log against the plan and the diff. When ralph stops at APPETITE or DISCOVERED WORK, ask it for the options before you answer. While ralph runs, it only reads: two agents editing one folder overwrite each other. -->
+  <p class="eyebrow">Chapter 2 · Two windows</p>
+  <h2 class="title">Two windows: the CLI builds, Claude Desktop follows along</h2>
+  <div class="content">
+    <div class="cards short">
+      <div class="card list"><h3>Claude Code CLI · does the work</h3>
+        <p>runs <b>/init, /plan, /prepare, /ai-context</b></p>
+        <p>runs <b>ralph --step</b>, one phase per run</p>
+        <p>asks you questions: you <b>answer them here</b></p>
+      </div>
+      <div class="card list"><h3>Claude Desktop · follows along</h3>
+        <p><b>drafts the description</b> you give /init or /plan</p>
+        <p><b>checks the log</b> after every ralph step, against the plan and the diff</p>
+        <p><b>advises</b> when ralph stops at APPETITE or DISCOVERED WORK</p>
+        <p>only <b>reads</b> while ralph is running</p>
+      </div>
+    </div>
+    <p class="note">One Desktop session per change: it remembers every phase, while each ralph session starts fresh.</p>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>15</span></div>
+</section>
+
+<!-- 16 · original slide 15 -->
+<section class="slide blue chapter">
+  <!-- notes: Everyone picks one track now. -->
+  <p class="eyebrow">Chapter 3</p>
+  <h1 class="chapter-title">Pick your track</h1>
+  <p class="lead">New project, unprepared code, or prepared code</p>
+</section>
+
+<!-- 17 · original slide 16 -->
+<section class="slide">
+  <!-- notes: Track C is also where you go when you finish A or B early: your next feature on the project you just built or prepared. -->
+  <p class="eyebrow">Chapter 3 · The tracks</p>
+  <h2 class="title">Three tracks — pick the one that matches your idea</h2>
+  <div class="content">
+    <div class="cards">
+      <div class="card"><span class="num">A</span><h3>New project</h3><p>A toy idea or a small new tool, starting from an empty folder</p><p class="note"><span class="link">/init</span><svg class="arr" width="36" height="14" viewBox="0 0 72 24"><path d="M2 12h64M56 3l10 9-10 9" fill="none" stroke="#1D55C4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="link">/prepare</span><svg class="arr" width="36" height="14" viewBox="0 0 72 24"><path d="M2 12h64M56 3l10 9-10 9" fill="none" stroke="#1D55C4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="link">ralph</span></p></div>
+      <div class="card"><span class="num">B</span><h3>Unprepared code</h3><p>A change to the code you work on, which has never been through <span class="nw">/ai-context</span> or /prepare</p><p class="note" style="white-space:nowrap"><span class="link">/ai-context</span><svg class="arr" width="36" height="14" viewBox="0 0 72 24"><path d="M2 12h64M56 3l10 9-10 9" fill="none" stroke="#1D55C4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="link">/prepare</span><svg class="arr" width="36" height="14" viewBox="0 0 72 24"><path d="M2 12h64M56 3l10 9-10 9" fill="none" stroke="#1D55C4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="link">/plan</span><svg class="arr" width="36" height="14" viewBox="0 0 72 24"><path d="M2 12h64M56 3l10 9-10 9" fill="none" stroke="#1D55C4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="link">ralph</span></p></div>
+      <div class="card"><span class="num">C</span><h3>Prepared code</h3><p>A change to code that already has the harness files — including what you built in A or B</p><p class="note"><span class="link">/plan</span><svg class="arr" width="36" height="14" viewBox="0 0 72 24"><path d="M2 12h64M56 3l10 9-10 9" fill="none" stroke="#1D55C4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="link">/prepare</span><svg class="arr" width="36" height="14" viewBox="0 0 72 24"><path d="M2 12h64M56 3l10 9-10 9" fill="none" stroke="#1D55C4" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="link">ralph</span></p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>17</span></div>
+</section>
+
+<!-- 18 · original slide 17 -->
+<section class="slide media">
+  <!-- notes: Every arrow is a go-ahead from you: each command stops for your review or answers. -->
+  <p class="eyebrow">Chapter 3 · Commands by track</p>
+  <h2 class="title">The commands of each track, in order</h2>
+  <div class="content">
+    <img class="photo" style="height:715px" src="fig/brand-tracks.png" alt="The three tracks and their commands">
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>18</span></div>
+</section>
+
+<!-- 19 · original slide 18 -->
+<section class="slide">
+  <!-- notes: A phase takes from a few minutes to over half an hour of agent time. /init (at its last step) and /plan ask for an appetite; the plan is never written past it, and ralph stops and asks before the work outgrows it. The appetite counts phases and agent-minutes; since plugin 0.12.0 ralph reports the cost of each phase and of the plan so far in dollars and tokens, and --appetite-cost caps it. -->
+  <p class="eyebrow">Chapter 3 · Appetite</p>
+  <h2 class="title">Keep it small: set an appetite</h2>
+  <div class="content split">
+    <div class="card" style="width:760px;flex:none;min-height:0">
+      <span class="num">3 phases</span>
+      <h3>60 agent-minutes</h3>
+      <p>a good workshop appetite — give it when /init or /plan asks</p>
+      <p class="note">Optional: cap the spend with <span class="link">--appetite-cost 5</span> on the ralph command ($5). Without it, ralph still shows the cost after every phase.</p>
+    </div>
+    <div class="points" style="flex:1 1 auto;width:auto">
+      <p class="body"><b>Pick a change you can describe in two or three sentences, with a result you can see</b></p>
+      <div class="point"><h3>Good</h3><p>a to-do API with due dates — an endpoint that answers, a command that prints, a page that shows something</p></div>
+      <div class="point"><h3>Too big</h3><p>rewrite the billing module</p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>19</span></div>
+</section>
+
+<!-- 20 · original slide 19 -->
+<section class="slide blue chapter">
+  <!-- notes: One slide per track. Leave the slide of your track open while you work. -->
+  <p class="eyebrow">Chapter 4</p>
+  <h1 class="chapter-title">The tracks, step by step</h1>
+  <p class="lead">Track A · Track B · Track C</p>
+</section>
+
+<!-- 21 · original slide 20 -->
+<section class="slide">
+  <!-- notes: Step 1: ralph commits only the files each phase changed, but .venv/ still goes in .gitignore so its files stay out of ralph's lists; ralph keeps its own .phases/ out by itself. Step 3: each /init run does the next step — stories, schema, phase plan; review each document. Step 4: CLAUDE.md holds the conventions every phase follows; Claude can draft it from .spec/init/. Keep the first interview short: say it is a prototype, name one stack you know. -->
+  <p class="eyebrow">Chapter 4 · Track A</p>
+  <h2 class="title">Track A — a new project from scratch</h2>
+  <div class="content">
+    <table class="ci-table">
+      <tr><th class="idx">#</th><th style="width:960px">Step</th><th>Notes</th></tr>
+      <tr><td class="idx">1</td><td><span class="link">git init</span>, then start <span class="link">claude</span> in the empty folder</td><td>put <span class="link">.venv/</span> in <span class="link">.gitignore</span></td></tr>
+      <tr><td class="idx">2</td><td><span class="link">/bc-harness-py:init</span></td><td>answer the interview: your idea and its stack</td></tr>
+      <tr><td class="idx">3</td><td><span class="link">/bc-harness-py:init</span> again</td><td>until it says "Chain complete and fresh"; give the appetite at the plan</td></tr>
+      <tr><td class="idx">4</td><td>write <span class="link">CLAUDE.md</span></td><td>the conventions every phase follows</td></tr>
+      <tr><td class="idx">5</td><td><span class="link">/bc-harness-py:prepare</span></td><td>approve the fixes; verdict READY; copy the ralph command</td></tr>
+      <tr><td class="idx">6</td><td><span class="link">python "&lt;ralph.py&gt;" --step --input .spec/init/project-phases.md</span></td><td>one phase per run — review each (next section)</td></tr>
+      <tr><td class="idx">7</td><td><span class="link">/bc-harness-py:ai-context</span></td><td>after the last phase: documents the code</td></tr>
+    </table>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>21</span></div>
+</section>
+
+<!-- 22 · original slide 21 -->
+<section class="slide">
+  <!-- notes: Before the agents can change real code safely it needs documentation the agents can read (/ai-context) and a working, isolated environment with a trustworthy test command (/prepare). Use --adopt when the repo already has a hand-written CLAUDE.md or AGENTS.md. /prepare --check is a safe first look: it writes and runs nothing. Typical findings: scripts named like tests, formatter drift, .env files loaded automatically. -->
+  <p class="eyebrow">Chapter 4 · Track B</p>
+  <h2 class="title">Track B — a change to code that is not prepared</h2>
+  <div class="content">
+    <table class="ci-table">
+      <tr><th class="idx">#</th><th style="width:960px">Step</th><th>Notes</th></tr>
+      <tr><td class="idx">1</td><td><span class="link">git switch -c workshop/&lt;change&gt;</span></td><td>from a clean tree; <span class="link">.venv/</span> in <span class="link">.gitignore</span></td></tr>
+      <tr><td class="idx">2</td><td><span class="link">/bc-harness-py:ai-context</span></td><td>documents the code (<span class="link">--adopt</span> keeps a hand-written CLAUDE.md)</td></tr>
+      <tr><td class="idx">3</td><td><span class="link">/bc-harness-py:prepare</span></td><td>15 checks; approve fixes; do the manual actions</td></tr>
+      <tr><td class="idx">4</td><td><span class="link">/bc-harness-py:plan "&lt;your change&gt;"</span></td><td>criteria, appetite, spec, questions, phases</td></tr>
+      <tr><td class="idx">5</td><td><span class="link">/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>validates and dry-runs; copy the ralph command</td></tr>
+      <tr><td class="idx">6</td><td><span class="link">python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>one phase per run, with your review</td></tr>
+      <tr><td class="idx">7</td><td><span class="link">/bc-harness-py:ai-context</span></td><td>refreshes the docs; review <span class="link">git diff</span></td></tr>
+    </table>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>22</span></div>
+</section>
+
+<!-- 23 · original slide 22 -->
+<section class="slide">
+  <!-- notes: Only the plan is new. Pass --plan to /prepare: without it, /prepare picks the project's /init plan first. Hand-written notes in generated docs survive /ai-context inside <manual> … </manual> blocks. -->
+  <p class="eyebrow">Chapter 4 · Track C</p>
+  <h2 class="title">Track C — a change to prepared code</h2>
+  <div class="content">
+    <table class="ci-table">
+      <tr><th class="idx">#</th><th style="width:960px">Step</th><th>Notes</th></tr>
+      <tr><td class="idx">1</td><td><span class="link">/bc-harness-py:plan "&lt;your change&gt;"</span></td><td>criteria, appetite, spec, questions, phases</td></tr>
+      <tr><td class="idx">2</td><td><span class="link">/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>validates and dry-runs — pass <span class="link">--plan</span>!</td></tr>
+      <tr><td class="idx">3</td><td><span class="link">python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>one phase per run, with your review</td></tr>
+      <tr><td class="idx">4</td><td><span class="link">/bc-harness-py:ai-context</span></td><td>refreshes the docs</td></tr>
+    </table>
+    <div class="point"><p><b>Finished track A or B early?</b> Your next feature is track C — on the project you just built or prepared.</p></div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>23</span></div>
+</section>
+
+<!-- 24 · original slide 23 -->
+<section class="slide blue chapter">
+  <!-- notes: The routine everyone repeats, whatever the track. -->
+  <p class="eyebrow">Chapter 5</p>
+  <h1 class="chapter-title">Every phase</h1>
+  <p class="lead">Run one phase, review it, decide</p>
+</section>
+
+<!-- 25 · original slide 24 -->
+<section class="slide">
+  <!-- notes: Review takes about five minutes for a small phase. Read the agent's summary as a lead, not as a result. -->
+  <p class="eyebrow">Chapter 5 · The routine</p>
+  <h2 class="title">Run, review, decide — every phase</h2>
+  <div class="content split">
+    <div class="flow-steps">
+      <div class="steps">
+        <div class="step"><span class="n">1</span><p><b>Run</b> one phase with <span class="link">--step</span></p></div>
+        <div class="step"><span class="n">2</span><p><b>Review</b> the checklist on the right</p></div>
+        <div class="step"><span class="n">3</span><p><b>Decide</b> accept and go to the next phase, or fix first</p></div>
+      </div>
+    </div>
+    <div class="checklist">
+      <h3>The review checklist</h3>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Did it change what it should?</b> ralph's file list, or <span class="link">git show</span></p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Does it work?</b> Call the endpoint, run the command, open the page</p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Are the rules right?</b> Read each business rule; try an input no test tried</p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Does the report match reality?</b> Check the numbers the agent gives</p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Do the plan's tests exist?</b> ralph checks the names (gate 2b, since 0.9.0)</p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>25</span></div>
+</section>
+
+<!-- 26 · original slide 25 -->
+<section class="slide">
+  <!-- notes: Most stops are ralph asking you something, not a crash. Logs are in .phases/logs/<phase>.log, and the verifier's in .phases/logs/<phase>.verify-<n>.log. Not a stop: gate 2 PASSED, red only on tests that already failed before the run (the baseline, since 0.11.0); fix those in a change of their own. At APPETITE, a re-bet takes a new limit and the run goes on; it also works for the cost cap. -->
+  <p class="eyebrow">Chapter 5 · When ralph stops</p>
+  <h2 class="title">When ralph stops</h2>
+  <div class="content">
+    <table class="ci-table">
+      <tr><th style="width:560px">ralph says</th><th>You do</th></tr>
+      <tr><td><span class="link">FAILED after 3 attempts</span></td><td>Read <span class="link">.phases/logs/&lt;phase&gt;.log</span>; fix code or plan; run <span class="link">--step</span> again</td></tr>
+      <tr><td><span class="link">gate 3 FAILED (<svg class="arr" width="18" height="18" viewBox="0 0 24 24" style="margin:0 2px"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="#1D55C4" stroke-width="3" stroke-linecap="round"/></svg>TASK n)</span></td><td>The reason is already in the fix cycle; if it persists, sharpen the task's criteria</td></tr>
+      <tr><td><span class="link">NOT MARKED DONE</span></td><td>The agent asked something: answer it in the spec or CLAUDE.md, re-run</td></tr>
+      <tr><td><span class="link">APPETITE (exit code 3)</span></td><td>[h]ammer scope, [r]e-bet a new limit and go on, or [s]top</td></tr>
+      <tr><td><span class="link">DISCOVERED WORK (exit code 3)</span></td><td>Mark each item no-go or planned — or [c]hoose a proposed solution</td></tr>
+      <tr><td><span class="link">usage limit reached</span></td><td>ralph waits for the reset; <span class="link">--no-limit-wait</span> stops instead</td></tr>
+      <tr><td><span class="link">pytest is not installed</span></td><td>Re-run /prepare and approve Create environment</td></tr>
+    </table>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>26</span></div>
+</section>
+
+<!-- 27 · original slide 26 -->
+<section class="slide">
+  <!-- notes: The rule of thumb: fix the cause where the next phase will read it. A convention in CLAUDE.md reaches every later phase; a fix in one prompt does not. -->
+  <p class="eyebrow">Chapter 5 · Fixes</p>
+  <h2 class="title">Where to fix what you find</h2>
+  <div class="content">
+    <div class="cards">
+      <div class="card"><span class="num">1</span><h3>A bug in the code</h3><p>Fix it, add a test that would have caught it, and add the rule to <span class="link">CLAUDE.md</span> so later phases follow it</p></div>
+      <div class="card"><span class="num">2</span><h3>Something the spec never said</h3><p>Track A: correct the <span class="link">.spec/init/</span> document and re-run <span class="link">/init</span>. Tracks B and C: re-run <span class="link">/plan</span></p></div>
+      <div class="card"><span class="num">3</span><h3>Wrong interpreter, test command or hook</h3><p>Re-run <span class="link">/prepare</span> — never edit its environment block by hand</p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>27</span></div>
+</section>
+
+<!-- 28 · original slide 27, part 1 of 2 -->
+<section class="slide">
+  <!-- notes: Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. -->
+  <p class="eyebrow">Chapter 5 · Cheat sheet · 1 of 2</p>
+  <h2 class="title">Cheat sheet: the commands</h2>
+  <div class="content">
+    <table class="ci-table">
+      <tr><th style="width:640px">/bc-harness-py: …</th><th>Does</th></tr>
+      <tr><td><span class="link">init</span></td><td>Next step of the /init chain</td></tr>
+      <tr><td><span class="link">plan "&lt;change&gt;"</span></td><td>Spec + plan for one change</td></tr>
+      <tr><td><span class="link">prepare</span></td><td>Audit, fixes, environment, dry run</td></tr>
+      <tr><td><span class="link">prepare --check</span></td><td>Audit only — changes nothing</td></tr>
+      <tr><td><span class="link">prepare --plan &lt;file&gt;</span></td><td>Dry-run that plan</td></tr>
+      <tr><td><span class="link">ai-context</span></td><td>Document the code (--adopt / --overwrite)</td></tr>
+    </table>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>28</span></div>
+</section>
+
+<!-- 29 · original slide 27, part 2 of 2 -->
+<section class="slide">
+  <!-- notes: Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. -->
+  <p class="eyebrow">Chapter 5 · Cheat sheet · 2 of 2</p>
+  <h2 class="title">Cheat sheet: ralph options</h2>
+  <div class="content">
+    <div class="table-pair">
+      <table class="ci-table">
+        <tr><th style="width:400px">ralph option</th><th>Effect</th></tr>
+        <tr><td><span class="link">--step</span></td><td>Next pending phase, then stop</td></tr>
+        <tr><td><span class="link">--input &lt;file&gt;</span></td><td>The plan to run</td></tr>
+        <tr><td><span class="link">--dry-run</span></td><td>Split and write prompts only</td></tr>
+        <tr><td><span class="link">--no-git</span></td><td>No commits; back up yourself</td></tr>
+        <tr><td><span class="link">--verify auto|always|off</span></td><td>Gate 3 (auto by default)</td></tr>
+      </table>
+      <table class="ci-table">
+        <tr><th style="width:400px">ralph option</th><th>Effect</th></tr>
+        <tr><td><span class="link">--verify-access read-only</span></td><td>Verifier only reads files</td></tr>
+        <tr><td><span class="link">--engine-timeout MIN</span></td><td>Stop a stuck session (120)</td></tr>
+        <tr><td><span class="link">--appetite-cost CAP</span></td><td>Cap the cost: $5, or tokens (20M)</td></tr>
+        <tr><td><span class="link">--scope-check deny</span></td><td>Block edits of protected files</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>29</span></div>
+</section>
+
+<!-- 30 · original slide 28 -->
+<section class="slide blue">
+  <!-- notes: Everyone starts now. Track A types /bc-harness-py:init; track B starts with /ai-context on a branch; track C goes straight to /plan. Keep the guide's chapter for your track open. -->
+  <p class="eyebrow">Start</p>
+  <h2 class="title">Pick your track and start</h2>
+  <div class="content">
+    <p class="lead">Keep it small · review every phase · finished early? Go to track C</p>
+    <p class="label">Your first command, by track</p>
+    <div class="cards short">
+      <div class="card"><span class="num">A</span><p><span class="link">/bc-harness-py:init</span></p></div>
+      <div class="card"><span class="num">B</span><p><span class="link">/bc-harness-py:ai-context</span></p></div>
+      <div class="card"><span class="num">C</span><p><span class="link">/bc-harness-py:plan "&lt;change&gt;"</span></p></div>
+    </div>
+  </div>
+  <div class="footer"><span>bc-harness-py workshop</span><span>30</span></div>
+</section>
+
+</body>
+</html>

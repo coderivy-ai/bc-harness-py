@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Building an Application with the bc-harness meta-harness · bc-harness-py</title>
+<link rel="stylesheet" href="documento.css">
+<style>
+  /* Ajustes deste documento: subseções (h3) e sub-subseções (h4) com os tokens da skill */
+  .conteudo h3 { font: 700 13.5px/18px 'Red Hat Display', Arial, sans-serif; color: var(--navy); }
+  .conteudo h4 { font: 700 12.7px/17px 'Red Hat Display', Arial, sans-serif; color: var(--navy); }
+  .conteudo > * + h3 { margin-top: 16px; }
+  .conteudo > * + h4 { margin-top: 12px; }
+  .conteudo > h2 + h3, .conteudo > h3 + h4 { margin-top: 8px; }
+  .conteudo > h3 + *, .conteudo > h4 + * { margin-top: 6px; }
+  .pagina.continua .conteudo > h3:first-child, .pagina.continua .conteudo > h4:first-child { margin-top: 0; }
+  .conteudo .pontos li p + p { margin-top: 6px; }
+</style>
+</head>
+<body data-produto="bc-harness-py" data-data="11 December 2026">
+<article class="documento">
+<p class="categoria">Tutorial</p>
+<h1 class="titulo">Building an Application with the bc-harness meta-harness</h1>
+<p>A process guide (Python edition): how to take an idea — or an existing codebase — to a specified, tested, documented application with the bc-harness: what the harness does at each stage, what it builds for your project, and what it needs from you.</p>
+
+<h2 id="contents">Contents</h2>
+<ul class="pontos">
+  <li><a href="#the-process-at-a-glance"><strong>1. The process at a glance</strong></a>: <a href="#the-harness-and-the-meta-harness">The harness and the meta-harness</a> · <a href="#how-the-harness-is-built">How the harness is built</a> · <a href="#what-it-adds-to-working-in-an-ai-chat">What it adds to working in an AI chat</a></li>
+  <li><a href="#your-interventions"><strong>2. Your interventions</strong></a></li>
+  <li><a href="#before-you-start"><strong>3. Before you start</strong></a>: <a href="#what-you-need">What you need</a> · <a href="#installing-claude-code-and-the-plugin">Installing Claude Code and the plugin</a> · <a href="#decisions-to-make-up-front">Decisions to make up front</a> · <a href="#folder-layout">Folder layout</a> · <a href="#two-windows-the-cli-builds-claude-desktop-follow">Two windows: the CLI builds, Claude Desktop follows along</a></li>
+  <li><a href="#stage-1-specify-with-init"><strong>4. Stage 1 — Specify with /init</strong></a>: <a href="#init-project-description">4.1 /init:project-description</a> · <a href="#init-user-stories">4.2 /init:user-stories</a> · <a href="#init-database-schema">4.3 /init:database-schema</a> · <a href="#init-project-phases">4.4 /init:project-phases</a> · <a href="#the-operational-profile-the-12-production-layers">4.5 The Operational Profile — the 12 production layers</a></li>
+  <li><a href="#stage-2-prepare-the-project-for-ralph"><strong>5. Stage 2 — Prepare the project for ralph</strong></a>: <a href="#claude-md-the-conventions-every-phase-follows">5.1 CLAUDE.md — the conventions every phase follows</a> · <a href="#prepare-the-per-project-harness">5.2 /prepare — the per-project harness</a> · <a href="#what-prepare-writes">5.3 What /prepare writes</a> · <a href="#environment-and-manifests">5.4 Environment and manifests</a> · <a href="#dry-run">5.5 Dry run</a> · <a href="#preparing-an-existing-codebase">5.6 Preparing an existing codebase</a></li>
+</ul>
+<ul class="pontos">
+  <li><a href="#stage-3-build-one-phase-at-a-time"><strong>6. Stage 3 — Build, one phase at a time</strong></a>: <a href="#the-routine-for-every-phase">6.1 The routine for every phase</a> · <a href="#the-review-checklist-after-gate-3">6.2 The review checklist (after gate 3)</a> · <a href="#decide-the-outcome">6.3 Decide the outcome</a> · <a href="#the-appetite-when-the-work-outgrows-its-budget">6.4 The appetite — when the work outgrows its budget</a></li>
+  <li><a href="#when-the-review-finds-something"><strong>7. When the review finds something</strong></a>: <a href="#a-code-bug">7.1 A code bug</a> · <a href="#a-gap-in-the-specification">7.2 A gap in the specification</a> · <a href="#a-contract-gap-between-projects">7.3 A contract gap between projects</a></li>
+  <li><a href="#running-ralph-safely"><strong>8. Running ralph safely</strong></a>: <a href="#account-usage-limits">Account usage limits</a> · <a href="#interrupted-phases">Interrupted phases</a> · <a href="#working-with-git">Working with git</a> · <a href="#working-without-git">Working without git</a> · <a href="#secrets-and-side-effects">Secrets and side effects</a></li>
+  <li><a href="#stage-4-integrate-and-verify"><strong>9. Stage 4 — Integrate and verify</strong></a></li>
+  <li><a href="#stage-5-document-with-ai-context"><strong>10. Stage 5 — Document with /ai-context</strong></a></li>
+</ul>
+<ul class="pontos">
+  <li><a href="#stage-6-evolve-with-plan"><strong>11. Stage 6 — Evolve with /plan</strong></a></li>
+  <li><a href="#troubleshooting"><strong>12. Troubleshooting</strong></a></li>
+  <li><a href="#checklist-of-your-interventions"><strong>13. Checklist of your interventions</strong></a></li>
+  <li><a href="#appendix-a-commands-and-files"><strong>Appendix A — Commands and files</strong></a></li>
+</ul>
+<h2 id="about">About this guide</h2>
+<p><strong>What you will find:</strong> the six stages of the process, the two layers of the harness and how <code>/prepare</code> builds the one specific to your project, the decisions and checks each stage needs from you, a review checklist for every phase, where to fix each kind of problem, and a checklist of all your interventions.</p>
+<p><strong>Who it is for:</strong> developers starting a new application — or extending an existing codebase — with Claude Code and the bc-harness (Python edition, 0.4.0 or later).</p>
+<p><strong>Illustrations:</strong> the boxes titled College Harness example come from a real build recorded step by step in the companion tutorial, Building an Academic System with the bc-harness (College-Harness-bc-harness-Tutorial.docx).</p>
+<h2 id="whats-new">What is new, edition by edition</h2>
+<p><strong>What's new in this edition:</strong> stage 2 is no longer manual. The new <code>/prepare</code> command audits a repository and, with your approval, creates its environment, writes its test-runner, format hook and environment block, fixes its test scope and dry-runs the phase plan (chapter 5). Chapter 1 now explains the two layers of the harness; section 5.6 covers existing codebases; the chapters after stage 2 and Appendix A are updated wherever <code>/prepare</code> changes a step. Boxes titled Existing codebase example come from preparing data-engine, a Python ETL service, for two new importers. This revision (plugin 0.3.6) adds what that first real run of <code>/prepare</code> taught: checks C3, C7, C9 and C10 are sharper, the format hook respects a formatter's exclude list and works on Windows, and the definition of done lints only the files a phase touched.</p>
+<p><strong>New in 0.3.7 and 0.4.0:</strong> two ideas from outside the harness. The <strong>appetite</strong> (0.3.7), borrowed from Basecamp's Shape Up, is an optional budget — phases and agent-minutes — that <code>/plan</code>, <code>/init:project-phases</code> and <code>ralph.py</code> enforce: when the work outgrows it, ralph stops and asks you to cut scope, record a no-go, re-bet or stop (section 6.4). The <strong>12 production layers</strong> (0.4.0), from CEIA-UFG's IA Generativa no Desenvolvimento de Software, give every project an Operational Profile — hosting, CI/CD, security, rate limiting, cache, scale, observability and recovery as well as frontend, backend, data and authentication — that flows from the description to the stories and the plan, which now ends with a system-verification phase (section 4.5). Chapters 1–4, 6, 7, 9 and 11–13 and Appendix A are updated accordingly.</p>
+<p><strong>New in 0.5.0:</strong> <code>ralph.py</code> shows live progress while a phase runs — a <strong>Starting</strong> and a <strong>Finished</strong> line for every task, with the task's title from the plan, and the result of each test run — instead of staying silent until the session ends (section 6.1).</p>
+<p><strong>New in 0.6.0:</strong> at a discovered-work stop, <code>ralph.py</code> offers a fourth answer, <code>[c]hoose</code>: a read-only Claude session proposes two to four solutions — a task for a pending phase, or a no-go with its reason — and the one you pick is written into the plan for you. The item becomes <code>[planned]</code> only once the plan has really changed (section 6.4).</p>
+<p><strong>New in 0.7.0:</strong> <code>ralph.py</code> gets its own gate 3 — an independent verifier session that reads the code after gates 0–2 and rules on every task of the phase: <code>TASK &lt;n&gt;: DONE</code> or <code>INCOMPLETE — &lt;what is missing&gt;</code>. Any INCOMPLETE starts a fix cycle that carries the verifier's reasons. With <code>--verify auto</code>, the default, it runs whenever gates 0–2 are not enough on their own; your review still follows every phase (sections 6.1 to 6.3).</p>
+<p><strong>New in 0.7.1:</strong> with git, <code>ralph.py</code> keeps its own working folder out of the commit it makes after each phase: it registers <code>/.phases/</code> in <code>.git/info/exclude</code>, as <code>ralph.sh</code> does, and never touches your <code>.gitignore</code> (chapter 8).</p>
+<p><strong>New in 0.7.2:</strong> gate 3 remembers failures — a phase that failed in an earlier run is checked by the verifier on its next run, even when its first attempt looks clean (6.1). Work discovered in one plan now stays with that plan: its no-gos are no longer copied into the prompts of other plans (6.4).</p>
+<p><strong>New in 0.7.3 and 0.7.4:</strong> a test run's progress line shows the runner's real summary, such as <code>1247 passed, 3 skipped in 186.6s</code>, instead of the last count in the agent's prose (0.7.3). When <code>[c]hoose</code> writes a solution into the plan, the editing session may no longer change the appetite, re-bet or no-go lines; if it does, ralph puts them back and warns, so the budget only grows through a re-bet you record, and the final report says when the next run will stop at the appetite check (0.7.4, 6.4).</p>
+<p><strong>New in this revision:</strong> a second window. Section Two windows in chapter 3 describes keeping a Claude Desktop session open beside the CLI for the whole change: it drafts the description you give <code>/init</code> or <code>/plan</code>, checks the log after every ralph step, and helps you decide at a stop, while ralph's own sessions start fresh every phase (chapter 3, 6.1).</p>
+<p><strong>New in 0.7.5:</strong> <code>ralph.py</code> reports what the agent sessions cost. Each Claude Code session reports its cost at API prices and its tokens; ralph shows the cost on the <code>engine finished</code> line and on the phase's <code>COMPLETE</code> line (every attempt and the verifier together), gives the run's cost and tokens and the plan's total in the final report, and keeps each phase's cost and tokens in the appetite ledger (6.1, 6.4). The appetite itself stayed in phases and agent-minutes until 0.12.0.</p>
+<p><strong>New in 0.7.6:</strong> a scope check after each phase. ralph warns, in yellow, about changed files that are protected (<code>.env</code>, <code>.claude/</code>, <code>.spec/</code>, <code>CLAUDE.md</code>, <code>AGENTS.md</code>, plus the plan's <code>&lt;!-- protected: ... --&gt;</code> lines) or outside the areas the phase names on its <code>Files:</code> / <code>Areas:</code> lines. It is a warning gate: it never fails a phase, which still passes or fails on gates 0-3 (6.2).</p>
+<p><strong>New in 0.7.7:</strong> <code>--strict-mcp</code>, off by default. With it, the implementation and <code>[c]hoose</code> sessions load no MCP server, or only those of each <code>--mcp-config FILE</code>. Without it they load every server you configured, as before; the verifier always runs strict. <strong>0.7.8</strong> adds <code>--model</code> for the implementation sessions. <strong>0.8.0</strong> adds <code>--summary</code> (6.1). <strong>0.9.0</strong> adds gate 2b: every test the plan names must exist, or a fix cycle writes it (6.2). <strong>0.11.0</strong> adds a gate 2 baseline (6.1); <strong>0.12.0</strong> a cost cap, <code>--appetite-cost</code> (6.4); <strong>0.13.0</strong> <code>--scope-check deny</code>, which blocks edits of protected files (6.2).</p>
+<h2 id="the-process-at-a-glance">1. The process at a glance</h2>
+<p>The bc-harness is a Claude Code plugin that turns an idea into a tested application in a controlled way. It does not write code from a vague request: it first builds a specification with you, splits it into phases, and then lets an autonomous loop implement one phase per fresh session, checking each one with gates it runs itself.</p>
+<p>This guide describes that process from the developer's side: what the harness does at each stage, what it needs from you, and how to recognize and handle what it cannot see. The examples come from a real build — College Harness, an academic system built as a FastAPI API and a React web client — and are shown in boxes like the one below. The full record of that build is the companion tutorial.</p>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> College Harness took 24 ralph phases (14 API, 10 web), about 4.5 hours of agent time, and ended with 406 automated tests. The developer's work was answering the /init interviews, preparing two projects, reviewing every phase, and routing about a dozen gaps back to the specification.</p></li>
+</ul>
+<p><a href="#figura-1">Figure 1</a> and <a href="#tabela-1">Table 1</a> show the six stages.</p>
+<figure class="figura" id="figura-1">
+  <img src="assets/figura-1.png" alt="Figure 1 — The six stages. Blue: the harness writes and checks. Navy: what only you can do.">
+  <figcaption class="legenda"><b>Figure 1 ·</b> The six stages. Blue: the harness writes and checks. Navy: what only you can do.</figcaption>
+</figure>
+<div class="tabela-bloco" id="tabela-1">
+  <p class="legenda"><b>Table 1 ·</b> The six stages: what the harness does, what you do and what you get</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 14%">Stage</th><th style="width: 30%">The harness does</th><th style="width: 30%">You do</th><th>You get</th></tr></thead>
+    <tbody>
+      <tr><td>1 Specify</td><td><code>/init</code> interviews you and writes 4 documents, each self-checked</td><td>Answer; decide; resolve open questions; decide the operational profile and the appetite</td><td><code>.spec/init/</code> — description, stories, schema, phase plan</td></tr>
+      <tr><td>2 Prepare</td><td><code>/prepare</code> audits the repository and, with your approval, creates the environment, writes the tooling and dry-runs the plan</td><td>Write the conventions; approve the fixes; do the manual actions</td><td>A project ralph can run in — verdict READY</td></tr>
+      <tr><td>3 Build</td><td><code>ralph</code> runs one phase per fresh session and gates it</td><td>Review each phase; fix or route what you find; decide when ralph stops at the appetite</td><td>Code + tests, phase by phase</td></tr>
+      <tr><td>4 Integrate</td><td>The plan's last phase — System verification — runs journeys across all parts, the load test and the restore drill</td><td>Run the parts together; smoke-test in a browser</td><td>A system that works end to end</td></tr>
+      <tr><td>5 Document</td><td><code>/ai-context</code> documents the code as it is</td><td>Adopt hand-written files; verify; commit</td><td><code>AGENTS.md</code>, <code>docs/agents/</code></td></tr>
+      <tr><td>6 Evolve</td><td><code>/plan</code> turns a feature into SPEC, PLAN, PHASES</td><td>Describe the feature; review as in stage 3</td><td>The next feature, built the same way</td></tr>
+    </tbody>
+  </table>
+</div>
+<h3 id="the-harness-and-the-meta-harness">The harness and the meta-harness</h3>
+<p>A harness is everything around the model that makes its work reliable: the context it reads, the tools it may use, the loop that drives it and the checks that decide when it is done. The bc-harness has two layers (<a href="#figura-2">Figure 2</a>):</p>
+<ul class="pontos">
+  <li><strong>Generic harness</strong> — the same for every project: ralph's loop and gates, the venv-guard hook, and the commands and agents that write documents.</li>
+  <li><strong>Per-project harness</strong> — built for each repository: the spec and plan (<code>/init</code>, <code>/plan</code>), the context tree (<code>/ai-context</code>), and the environment and tooling ralph runs with (<code>/prepare</code>). Your conventions complete it.</li>
+</ul>
+<p>Because the generic layer generates most of the per-project layer, the bc-harness works as a meta-harness: a harness that builds the harness each project is then built with. Until <code>/prepare</code>, the tooling and environment were the one part you had to build by hand.</p>
+<figure class="figura" id="figura-2">
+  <img src="assets/figura-2.png" alt="Figure 2 — Two layers. The plugin generates most of each project&#x27;s harness; you write its conventions.">
+  <figcaption class="legenda"><b>Figure 2 ·</b> Two layers. The plugin generates most of each project's harness; you write its conventions.</figcaption>
+</figure>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> Change the per-project harness with the command that generated it — <code>/init</code>, <code>/plan</code>, <code>/ai-context</code> or <code>/prepare</code> — and write by hand only what no command can know: your conventions and domain rules.</p></li>
+</ul>
+<h3 id="how-the-harness-is-built">How the harness is built</h3>
+<p>The two layers are built from parts that live in three places (<a href="#figura-3">Figure 3</a>). In <strong>Claude Code</strong>, the plugin: the commands are thin routers that ask you, hand the writing to subagents and check the result on disk (the <code>/init:*</code> steps are the exception: they interview you and write directly), and the <code>venv-guard</code> hook keeps every session on the project's own Python. In a <strong>terminal</strong>, outside Claude Code, <code>ralph.py</code> runs the plan: a fresh <code>claude -p</code> session per phase, judged by gates ralph runs itself. Everything lands in <strong>your project as files</strong>, each written by one part of the harness.</p>
+<figure class="figura" id="figura-3">
+  <img src="assets/figura-3.png" alt="Figure 3 — How it is built: the plugin in Claude Code, ralph in a terminal, and the files each writes in your project.">
+  <figcaption class="legenda"><b>Figure 3 ·</b> How it is built: the plugin in Claude Code, ralph in a terminal, and the files each writes in your project.</figcaption>
+</figure>
+<p>No part keeps hidden state: what the agents know is what those files say. That is why each kind of problem is fixed in the file the next phase will read (chapter 7).</p>
+<h3 id="what-it-adds-to-working-in-an-ai-chat">What it adds to working in an AI chat</h3>
+<p>You could ask an AI chat for the same code. What a chat does not give you is the process around the code, and that is what this guide is about. The bc-harness adds six things (<a href="#tabela-2">Table 2</a>):</p>
+<div class="tabela-bloco" id="tabela-2">
+  <p class="legenda"><b>Table 2 ·</b> What the bc-harness adds to working in an ad-hoc AI chat</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 23%"></th><th style="width: 42%">The bc-harness</th><th>In an ad-hoc chat</th></tr></thead>
+    <tbody>
+      <tr><td>Decisions</td><td>Kept in files (spec, stories, schema, plan) that every session reads first</td><td>Scroll away, or get summarised when the context fills</td></tr>
+      <tr><td>The invisible stack</td><td>All 12 production layers get a decision: in <code>/init</code> for the project, in <code>/plan</code> for each feature (<a href="#figura-4">Figure 4</a>, section 4.5)</td><td>Only the layers you think to ask about</td></tr>
+      <tr><td>Checking</td><td>ralph runs the suite, checks that the tests the plan named exist, and has a second session verify every task (chapter 6)</td><td>"All tests pass", on the agent's word</td></tr>
+      <tr><td>Context</td><td>A fresh session per phase, with the project's rules, the spec and only its own tasks</td><td>One long thread that drifts as it grows</td></tr>
+      <tr><td>Scope and cost</td><td>The appetite, discovered work and scope warnings stop and ask you; every phase shows what it cost (6.4)</td><td>The scope grows without anyone deciding</td></tr>
+      <tr><td>Record</td><td>Phase logs, a session summary and one git commit per phase: every step can be checked or undone</td><td>A transcript, if you saved it</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>The difference is largest in the <strong>invisible stack</strong> (<a href="#figura-4">Figure 4</a>, after CEIA-UFG, IA Generativa no Desenvolvimento de Software, p. 9). A prototype is a frontend and a backend, and there an AI assistant seems to do almost everything. Production also needs authentication, deploy, CI/CD, security, rate limiting, cache, scale, observability and recovery. The report finds that writing code takes 11% of a developer's time (p. 8) and places the other 89% in this invisible stack.</p>
+<figure class="figura" id="figura-4">
+  <img src="assets/figura-4.png" alt="Figure 4 — The invisible stack: the 12 production layers, and where the harness decides, plans and verifies them.">
+  <figcaption class="legenda"><b>Figure 4 ·</b> The invisible stack: the 12 production layers, and where the harness decides, plans and verifies them.</figcaption>
+</figure>
+<h2 id="your-interventions">2. Your interventions</h2>
+<p>The harness automates writing and checking. It never invents requirements and it cannot see what nobody wrote down. Every stage therefore has points where the process waits for a person. They fall into eight kinds (<a href="#tabela-3">Table 3</a>):</p>
+<div class="tabela-bloco" id="tabela-3">
+  <p class="legenda"><b>Table 3 ·</b> The eight kinds of intervention, with an illustration from College Harness</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 17%">Intervention</th><th style="width: 20%">When</th><th style="width: 30%">Why the harness can't do it</th><th>Illustration (College Harness)</th></tr></thead>
+    <tbody>
+      <tr><td>Decide</td><td>Before and during <code>/init</code></td><td>Scope, stack, layout and rules are product choices</td><td>Two separate projects, backend first; all phases MVP</td></tr>
+      <tr><td>Answer</td><td><code>/init</code> interviews</td><td>Only you know the numbers and edge cases</td><td>36 credits per semester; 75% attendance; P3 rules</td></tr>
+      <tr><td>Prepare</td><td>Before the first ralph run</td><td>Conventions are yours; <code>/prepare</code> wires the environment, but only you approve changes to your repository</td><td>CLAUDE.md with layers, Decimal grades, phase markers; approving <code>/prepare</code>'s fixes</td></tr>
+      <tr><td>Review</td><td>After every phase</td><td>Gates check what tests express; you check what they don't</td><td>A float bug that failed students with exactly 5.00</td></tr>
+      <tr><td>Correct</td><td>When a review finds a code bug</td><td>The fix needs judgement and a new test</td><td>Grades shown with one decimal, then a shared formatter</td></tr>
+      <tr><td>Route upstream</td><td>When a review finds a spec gap</td><td>A missing requirement must be decided, not guessed</td><td>Nothing created the first administrator, then new stories</td></tr>
+      <tr><td>Bet</td><td>In /plan and /init:project-phases; whenever ralph stops at the appetite</td><td>How much a feature is worth is a business decision; the loop never raises its own budget</td><td>Phases 11–14 were appended with no budget question; with an appetite each would have asked: re-bet or no-go?</td></tr>
+      <tr><td>Verify</td><td>After the build, before release</td><td>Each project's gates see only that project</td><td>The API had no CORS; only a browser showed it</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> Plan for the reviews. Across 24 phases no phase needed a fix cycle — and the reviews still found 5 code bugs and about a dozen specification gaps. The review is part of the process, not an optional extra.</p></li>
+</ul>
+<h2 id="before-you-start">3. Before you start</h2>
+<h3 id="what-you-need">What you need</h3>
+<ul class="pontos">
+  <li>Claude Code, signed in, with the bc-harness plugin installed (0.4.0 or later), and an account whose usage budget covers several hours of agent time (see chapter 8 for limits). The next section shows how to install both. Commands are namespaced: this guide writes /init, /prepare…; you type <code>/bc-harness-py:init</code>, <code>/bc-harness-py:prepare</code>. <code>ralph.py</code> is in the installed copy under <code>~/.claude/plugins/cache/</code>; take the newest version folder.</li>
+  <li>The runtimes of your stack — for the Python edition, Python 3.12+ with <code>venv</code>; Node 20+ for a web client.</li>
+  <li>Git is recommended. Without it, you must back up the project before every phase (chapter 8).</li>
+</ul>
+<h3 id="installing-claude-code-and-the-plugin">Installing Claude Code and the plugin</h3>
+<p>Claude Code runs on macOS 13 or later, Windows 10 (1809) or later and recent Linux (Ubuntu 20.04+, Debian 10+), with 4 GB of RAM. It needs a Claude Pro, Max, Team or Enterprise plan, or a Claude Console account; the free plan does not include it. Do this once per machine, in a terminal:</p>
+<ul class="pontos">
+  <li><strong>1. Install Claude Code</strong> with the native installer. It needs no administrator rights and keeps itself up to date:</li>
+</ul>
+<pre class="codigo"># Windows (PowerShell)
+irm https://claude.ai/install.ps1 | iex
+# macOS, Linux or WSL
+curl -fsSL https://claude.ai/install.sh | bash</pre>
+<ul class="pontos">
+  <li>Other ways, if you prefer a package manager: <code>winget install Anthropic.ClaudeCode</code> on Windows, <code>brew install --cask claude-code</code> on macOS, or, with Node.js 22 or newer, <code>npm install -g @anthropic-ai/claude-code</code> (never with sudo). On Windows, Git for Windows is recommended: with it, Claude Code's shell tool uses Git Bash.</li>
+  <li><strong>2. Check it.</strong> Open a new terminal and run <code>claude --version</code>; it prints the version followed by (Claude Code). <code>claude doctor</code> diagnoses a broken install.</li>
+  <li><strong>3. Sign in once</strong> with <code>claude auth login</code>, which opens the browser. <code>claude auth status</code> then shows "loggedIn": true.</li>
+  <li><strong>4. Install the plugin</strong> from its private GitHub repository. Your GitHub account needs read access to <code>coderivy-ai/bc-harness-py</code>, and git must be signed in to GitHub, because Claude Code clones the repository with git:</li>
+</ul>
+<pre class="codigo">claude plugin marketplace add coderivy-ai/bc-harness-py
+claude plugin install bc-harness-py@beer-and-code</pre>
+<ul class="pontos">
+  <li><strong>5. Restart Claude Code</strong> and type <code>/bc-harness-py:</code> in it: it offers <code>init</code>, <code>plan</code>, <code>prepare</code> and <code>ai-context</code>. Later, <code>claude plugin marketplace update beer-and-code</code> fetches a newer version of the plugin.</li>
+  <li><strong>6. Find ralph.py.</strong> It ships inside the installed plugin, in a folder named after the plugin's version: <code>~/.claude/plugins/cache/beer-and-code/bc-harness-py/&lt;version&gt;/scripts/ralph.py</code> (on Windows, <code>~</code> is your user folder). You rarely type it: <code>/prepare</code> ends by printing the exact ralph command for your project. It runs in a terminal at the project root, with the project's own Python, for example (the same line works in Git Bash and PowerShell):</li>
+</ul>
+<pre class="codigo">.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/0.13.0/scripts/ralph.py" --step</pre>
+<ul class="pontos">
+  <li>The version is part of the path: after <code>claude plugin marketplace update beer-and-code</code> the new version gets its own folder next to the old one, so a saved command keeps running the old ralph. Use the newest folder, or run <code>/prepare</code> again. The cache is a copy taken at install time: don't edit it.</li>
+  <li><strong>Switching from an older local copy.</strong> If you installed the plugin earlier from a folder (a copy of <code>beer-and-code-harness-python</code>), both installs use the marketplace name <code>beer-and-code</code>, so remove the old one first, then add the repository:</li>
+</ul>
+<pre class="codigo">claude plugin uninstall bc-harness-py@beer-and-code
+claude plugin marketplace remove beer-and-code
+claude plugin marketplace add coderivy-ai/bc-harness-py
+claude plugin install bc-harness-py@beer-and-code
+claude plugin marketplace list</pre>
+<ul class="pontos">
+  <li>The last command should show <code>beer-and-code</code> coming from <code>coderivy-ai/bc-harness-py</code>, and <code>claude plugin list</code> version 0.9.1 or later. Restart Claude Code, then take ralph's path from the new version folder or run <code>/prepare</code> again.</li>
+</ul>
+<h3 id="decisions-to-make-up-front">Decisions to make up front</h3>
+<p>The <code>/init</code> interviews will ask about these. Decide them before you start, because they shape every document that follows (<a href="#tabela-4">Table 4</a>):</p>
+<div class="tabela-bloco" id="tabela-4">
+  <p class="legenda"><b>Table 4 ·</b> Decisions to make before you start /init</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 23%">Decision</th><th style="width: 35%">Options</th><th>Consequence</th></tr></thead>
+    <tbody>
+      <tr><td>Repository layout</td><td>One project, or separate server and client projects</td><td>Separate projects get their own <code>.spec/</code> and ralph run; the client plan depends on the server contract</td></tr>
+      <tr><td>Build order</td><td>Backend first, or feature slices across layers</td><td>Backend first lets the client read a finished, exported contract</td></tr>
+      <tr><td>Design source</td><td>A <code>.spec/init/design/</code> folder with mockups, or none</td><td>Without mockups, plan a component library as the design reference</td></tr>
+      <tr><td>MVP cut</td><td>Where the first release ends</td><td>Phases after the cut can wait</td></tr>
+      <tr><td>Version control</td><td>Git, or none</td><td>Without git: <code>--no-git</code>, one backup per phase, <code>/ai-context</code> needs a workaround</td></tr>
+      <tr><td>Stack</td><td>Framework, database, auth, email</td><td>Written into the description; drives <code>CLAUDE.md</code></td></tr>
+      <tr><td>Starting point</td><td>A new idea, or an existing codebase</td><td>Existing code: <code>/ai-context</code>, then <code>/prepare</code>, then <code>/plan</code> instead of <code>/init</code> (section 5.6)</td></tr>
+      <tr><td>Operational profile</td><td>Deployment tier — <code>prototype</code>, <code>internal</code> or <code>public</code> — and a decision per production layer</td><td>Drives the Operations &amp; Quality stories and the operations phases (4.5)</td></tr>
+      <tr><td>Appetite</td><td>A budget in phases and agent-minutes, or none</td><td>ralph stops and asks when the work outgrows it (6.4); none = unlimited, as before</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> Decisions: two projects (API and web), backend first, no mockups (a component library in web phase 1), every phase MVP, no git. Stack: FastAPI + SQLAlchemy + PostgreSQL (SQLite in tests), JWT, SMTP email; React + Vite + TypeScript. College Harness predates both additions: it had no appetite and no operational profile — sections 4.5 and 6.4 show what each would have changed.</p></li>
+</ul>
+<h3 id="folder-layout">Folder layout</h3>
+<p>Keep the projects side by side, with a place for run logs and backups:</p>
+<pre class="codigo">my-app/
+  my-app-api/          # server project: its own .spec/, CLAUDE.md, .claude/
+  my-app-web/          # client project (if any)
+  my-app-runlogs/      # ralph output per phase + review-notes.md
+  my-app-backups/      # one zip per phase (essential without git)</pre>
+<h3 id="two-windows-the-cli-builds-claude-desktop-follow">Two windows: the CLI builds, Claude Desktop follows along</h3>
+<p>The harness runs in the terminal: the slash commands in Claude Code (the CLI), and ralph in its own terminal. Beside them, keep <strong>one Claude Desktop session</strong> (its Code tab) open on the project folder for the whole change. It never runs the harness: it reads, explains and drafts. It is worth the extra window for two reasons. It stays open across every phase, so it knows the whole change, while each of ralph's sessions starts fresh. And it did not write the code, so it checks the work without taking the agent's report at its word (<a href="#tabela-5">Table 5</a>).</p>
+<div class="tabela-bloco" id="tabela-5">
+  <p class="legenda"><b>Table 5 ·</b> What to ask the Claude Desktop session, and what to do next in the terminal</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 23%">When</th><th style="width: 35%">Ask Claude Desktop</th><th>Then, in the terminal</th></tr></thead>
+    <tbody>
+      <tr><td>Before <code>/init</code> or <code>/plan</code></td><td>Read the code and draft a description of &lt;my change&gt; for /plan: what changes, acceptance criteria I can check, what is out of scope, a small appetite.</td><td>Paste the text into <code>/plan "…"</code> or the <code>/init</code> interview</td></tr>
+      <tr><td>When <code>/init</code>, <code>/plan</code> or <code>/prepare</code> asks you something</td><td>Paste the question: what does each answer mean for the plan?</td><td>Answer it</td></tr>
+      <tr><td>After each ralph <code>--step</code> run</td><td>Save the terminal output in your run-log folder, then: check this log against the plan and the diff — did the phase do what it should, do its numbers hold, is there anything to fix first?</td><td>Record the note (6.1), then run the next phase or fix first</td></tr>
+      <tr><td>At an APPETITE or DISCOVERED WORK stop</td><td>ralph stopped here — what are my options, and which do you recommend?</td><td>Answer ralph's prompt (6.4)</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> While ralph is running, ask the Desktop session only to <strong>read</strong>: two agents editing the same folder at once overwrite each other's work. Let it edit files or commit only between phases, and only when you ask. <code>.phases/logs/&lt;phase&gt;.log</code> keeps the agent's lines, but the gate verdicts, the file list and the final report are only in the terminal — that is why the terminal output is the log to save.</p></li>
+</ul>
+<h2 id="stage-1-specify-with-init">4. Stage 1 — Specify with /init</h2>
+<p><code>/init</code> is a router. It checks which of the four documents in <code>.spec/init/</code> exist and are fresh, then runs the next command in the chain. Each command interviews you only about gaps it cannot detect, writes one document, runs self-checks until they pass, and stamps the checksums of its inputs on line 3 (<a href="#figura-5">Figure 5</a>).</p>
+<figure class="figura" id="figura-5">
+  <img src="assets/figura-5.png" alt="Figure 5 — The /init chain. Each document is the input of the next.">
+  <figcaption class="legenda"><b>Figure 5 ·</b> The /init chain. Each document is the input of the next.</figcaption>
+</figure>
+<p>Run <code>/init</code> again whenever you change a document: it reports every downstream document as stale and runs the first stale command. Re-runs update the document; they never rebuild it from scratch.</p>
+<h3 id="init-project-description">4.1 /init:project-description</h3>
+<p><strong>Purpose:</strong> the domain — what the system does, for whom, and every rule with its numbers. <strong>Input:</strong> a one-line idea (<code>/init:project-description "&lt;idea&gt;"</code>).</p>
+<p><strong>Bring:</strong> name and purpose · audience and personas · tenancy · MVP scope and non-goals · every rule with its numbers (limits, thresholds, formulas, calendars) · auth model · integrations · platforms · stack. · the deployment tier and the numbers of the operational profile (users, peak concurrency, availability target, retention and backup, compliance).</p>
+<p><strong>Your check before moving on:</strong> read the Open Questions section. Resolve each one by re-running the command — never by editing a downstream document.</p>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> The interview came in five batches: purpose and stack; MVP and core rules; edge cases that change workflows; open questions; final gaps. One question about grade rounding was not asked — it surfaced during the build (chapter 7) and was answered then.</p></li>
+  <li><p><strong>"You decide":</strong> Answering "you decide" records the harness's choice as if it were yours. Use it only when you truly don't care.</p></li>
+</ul>
+<h3 id="init-user-stories">4.2 /init:user-stories</h3>
+<p><strong>Purpose:</strong> who can do what, as stories with testable acceptance criteria. <strong>Bring:</strong> permissions per role (and who can't), flows beyond the obvious, priorities, and the thresholds that make criteria testable.</p>
+<p>The command checks that every workflow of the description has stories. It cannot check workflows the description never mentions. Ask yourself the questions that cover the gaps a spec usually has:</p>
+<ul class="pontos">
+  <li>How does a <strong>fresh install</strong> get its first administrator and its first data?</li>
+  <li>What happens on <strong>password reset, deactivation, correction, reopening</strong>?</li>
+  <li>What does each <strong>screen</strong> need to read — list, detail, status — not only what it writes?</li>
+  <li>What does the client show when the server <strong>rejects</strong> a request, and does it need structured error data?</li>
+  <li>Who deploys, monitors and restores it — and how is a restore proven to work?</li>
+</ul>
+<p>From 0.4.0 every production layer the profile marks <code>in</code> must reach at least one story. Those stories carry a <code>**Layers:**</code> line (for example <code>**Layers:** L08, L07</code>); the layers no feature story covers go into an <strong>Operations &amp; Quality</strong> area, with an <strong>Operator</strong> persona when someone must deploy, monitor or restore the system. The command checks the coverage mechanically, just as it checks every workflow.</p>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> Two stories were missing and cost a mid-build change: the first secretary (only a secretary could create accounts, and nothing created the first one) and demo data. Several read endpoints the screens needed were also missing — most of the gaps found later came from "what does this screen read?".</p></li>
+</ul>
+<h3 id="init-database-schema">4.3 /init:database-schema</h3>
+<p><strong>Purpose:</strong> the data model in DBML. <strong>Bring:</strong> cardinalities (one role or many?), versioning of reference data, audit strategy, delete policy, and the values of every status or type list.</p>
+<p><strong>Your check:</strong> every key concept of the description is either a table or explained; every lookup list has its values. From 0.4.0: every production layer that stores data (rate-limit counters, audit, backups) has a table, or a note saying where its data lives — for example, rate-limit counters in Redis.</p>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> 27 tables: 16 domain, 9 lookup, 2 pivots. Decisions: versioned curricula, one generic audit table, nothing is ever deleted (deactivation instead), every status is a lookup table.</p></li>
+</ul>
+<h3 id="init-project-phases">4.4 /init:project-phases</h3>
+<p><strong>Purpose:</strong> the build plan ralph executes — phases, tasks, acceptance criteria, the exact feature-test names, and a trace from every task to stories and tables. <strong>Bring:</strong> order after the foundation, repository layout, where screen designs come from, and the MVP cut.</p>
+<p>From 0.3.7 the plan records its <strong>appetite</strong> on line 5 — <code>&lt;!-- appetite: phases=10 agent-minutes=120 --&gt;</code>, or <code>&lt;!-- appetite: none --&gt;</code> when you choose no budget — and a re-run never appends a phase past it without asking you (6.4). From 0.4.0 it also places the production layers: an <strong>operations foundation</strong> right after the data foundation (CI, secrets, logging, health endpoint), <strong>production readiness</strong> near the end (deploy, hardening, cache, backup), and a final <strong>System verification</strong> phase. Tasks that realise a layer carry <code>**Layers:**</code>, and the self-checks require every <code>in</code> layer to reach a task.</p>
+<p>With separate projects, copy the first three documents unchanged into the client's <code>.spec/init/</code> (their stamps stay valid) and generate the client plan there, with a focus argument:</p>
+<pre class="codigo">cd ../my-app-web
+/init:project-phases "React web client for the My App API"</pre>
+<ul class="pontos callout">
+  <li><p><strong>The format is a contract:</strong> ralph splits the plan on <code>## Phase N: Title</code> headings. Keep that exact format if you edit a plan by hand, and never add another <code>##</code> heading inside a phase — ralph would drop everything after it. <code>/prepare</code> checks every heading against this contract before the run (check C14).</p></li>
+</ul>
+<h3 id="the-operational-profile-the-12-production-layers">4.5 The Operational Profile — the 12 production layers</h3>
+<p>A prototype is a frontend and a backend. Production also needs hosting, CI/CD, security, rate limiting, cache, scale, observability and recovery — the "invisible stack" where CEIA-UFG places the 89% of a developer's time that is not spent writing code (pp. 8–9). Each project's gates test only what its stories state, so a layer nobody wrote down is never built and never checked. From 0.4.0 the init chain carries all twelve, with stable ids (<a href="#tabela-6">Table 6</a>):</p>
+<div class="tabela-bloco" id="tabela-6">
+  <p class="legenda"><b>Table 6 ·</b> The 12 production layers, with a typical testable criterion for each</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 8%">ID</th><th style="width: 32%">Layer</th><th>A typical testable criterion</th></tr></thead>
+    <tbody>
+      <tr><td>L01</td><td>Frontend</td><td>every screen renders its pending, empty, error and success states</td></tr>
+      <tr><td>L02</td><td>APIs &amp; backend logic</td><td>business rules return the specified status and body</td></tr>
+      <tr><td>L03</td><td>Database &amp; storage</td><td>migrations apply from zero; models match the migrations</td></tr>
+      <tr><td>L04</td><td>Authentication &amp; permissions</td><td>wrong role gives 403; deactivated user gives 401</td></tr>
+      <tr><td>L05</td><td>Hosting &amp; deploy</td><td>the image builds and <code>/health</code> answers inside the container</td></tr>
+      <tr><td>L06</td><td>CI/CD &amp; versioning</td><td>every push runs lint + tests and fails on red; releases are tagged</td></tr>
+      <tr><td>L07</td><td>Security</td><td>production refuses to start with a default secret; no high audit findings; CORS allow-list</td></tr>
+      <tr><td>L08</td><td>Rate limiting</td><td>6th sign-in in 1 minute from one IP gives 429 with <code>Retry-After</code></td></tr>
+      <tr><td>L09</td><td>Cache &amp; CDN</td><td>catalogue reads send <code>Cache-Control: max-age=60</code></td></tr>
+      <tr><td>L10</td><td>Load balancing &amp; scale</td><td>stateless API; p95 below the target at the stated peak</td></tr>
+      <tr><td>L11</td><td>Observability: logs &amp; errors</td><td>one JSON log line per request with a request id</td></tr>
+      <tr><td>L12</td><td>Availability &amp; recovery</td><td>last night's backup restores and reproduces the data</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>In <code>/init:project-description</code> you choose a <strong>deployment tier</strong>, which proposes a decision for every layer, and correct what differs. Each layer ends as <code>in</code> (with a concrete target), <code>deferred</code> (with the trigger to revisit it) or <code>n/a</code> (with the reason). Rate limiting, scale and recovery state a number when <code>in</code>, and Security is never <code>n/a</code> — at most <code>deferred</code>, with the reason.</p>
+<p>Since 0.10.0 <code>/plan</code> applies the same check to every feature: it lists the layers the feature touches (a new endpoint touches security, rate limiting and logging), takes each decision from the Operational Profile, or asks you when the project has none, and turns every layer kept in into a tagged requirement and a task (<a href="#tabela-7">Table 7</a>).</p>
+<div class="tabela-bloco" id="tabela-7">
+  <p class="legenda"><b>Table 7 ·</b> The decision each deployment tier proposes for every layer</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 14%">Layer</th><th style="width: 30%">prototype</th><th style="width: 30%">internal</th><th>public</th></tr></thead>
+    <tbody>
+      <tr><td>L01–L04</td><td>in</td><td>in</td><td>in</td></tr>
+      <tr><td>L05 Hosting &amp; deploy</td><td>deferred (runs locally)</td><td>in (single host)</td><td>in (staging + production)</td></tr>
+      <tr><td>L06 CI/CD &amp; versioning</td><td>in (tests on push)</td><td>in</td><td>in (+ release tags)</td></tr>
+      <tr><td>L07 Security</td><td>in (no default secrets, audit)</td><td>in (+ headers, CORS allow-list)</td><td>in (+ threat review of auth)</td></tr>
+      <tr><td>L08 Rate limiting</td><td>deferred</td><td>in (login only)</td><td>in (login + API)</td></tr>
+      <tr><td>L09 Cache &amp; CDN</td><td>deferred</td><td>deferred</td><td>in</td></tr>
+      <tr><td>L10 Load balancing &amp; scale</td><td>deferred</td><td>deferred (stateless required)</td><td>in (load-tested)</td></tr>
+      <tr><td>L11 Observability</td><td>in (structured logs)</td><td>in (+ error tracking)</td><td>in (+ metrics, alerts)</td></tr>
+      <tr><td>L12 Availability &amp; recovery</td><td>deferred</td><td>in (nightly backup + restore drill)</td><td>in (+ RPO/RTO targets)</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>The decisions then flow down the chain like everything else: the <strong>stories</strong> realise every <code>in</code> layer (4.2), the <strong>schema</strong> says where each layer's data lives (4.3), and the <strong>plan</strong> builds it — operations foundation, production readiness, and a final <strong>System verification</strong> phase that checks the assembled system (4.4). Changing a decision changes the description's checksum, so <code>/init</code> marks the stories and the plan stale and the re-runs carry the change down.</p>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> College Harness predates the profile, and its production gaps were found by hand. At the <code>internal</code> tier the chain would have planned and tested them from the start: a CORS allow-list and no default JWT secret (L07), login throttling (L08), structured logs (L11), a container with a <code>/health</code> check (L05), a CI pipeline (L06), and a nightly backup with a restore drill (L12) — and the System verification phase would have run the two halves together before a person did.</p></li>
+  <li><p><strong>Rule:</strong> Decide every layer. <code>deferred</code> with its trigger is a perfectly good answer; a blank is not — the invisible stack is where production breaks.</p></li>
+</ul>
+<h4 id="stage-1-checklist">Stage 1 checklist</h4>
+<ul class="pontos">
+  <li><code>/init</code> reports the chain complete and fresh.</li>
+  <li>No open question left that affects a rule, a permission or a table.</li>
+  <li>Every screen's reads are covered by stories (4.2).</li>
+  <li>Both plans (server, client) pass their self-checks.</li>
+  <li>The Operational Profile decides all twelve layers, and every <code>in</code> layer reaches a story and a task.</li>
+  <li>Each plan records its appetite — a budget or <code>none</code>.</li>
+</ul>
+<h2 id="stage-2-prepare-the-project-for-ralph">5. Stage 2 — Prepare the project for ralph</h2>
+<p>ralph starts every session with "Read CLAUDE.md first", runs your test suite as gate 2, and expects a test-runner subagent. A new project has none of that. Stage 2 has two halves: the conventions, which only you can write (5.1), and the machine part — environment, test scope, tooling, environment block, dry run — which <code>/prepare</code> builds and verifies (5.2 to 5.5). Write the conventions first, then run <code>/prepare</code>. For Python and React projects, the templates of the laravel-to-python-harness and livewire-to-react skills are still a good starting point for the conventions.</p>
+<h3 id="claude-md-the-conventions-every-phase-follows">5.1 CLAUDE.md — the conventions every phase follows</h3>
+<p><code>CLAUDE.md</code> is the one place where a convention reaches every later phase. Keep an identical copy at <code>AGENTS.md</code>. Write it from the plan (<a href="#tabela-8">Table 8</a>):</p>
+<div class="tabela-bloco" id="tabela-8">
+  <p class="legenda"><b>Table 8 ·</b> The sections of CLAUDE.md and what to write in each</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 27%">Section</th><th>What to write</th></tr></thead>
+    <tbody>
+      <tr><td>Where the spec is</td><td><code>.spec/init/</code> and which document decides when a phase is ambiguous</td></tr>
+      <tr><td>Environment</td><td>Written by <code>/prepare</code> in the <code>&lt;bc-harness-env&gt;</code> block (5.3): the interpreter and the exact install, test and lint commands. Don't repeat them here — two copies drift</td></tr>
+      <tr><td>Project structure</td><td>The folders the plan uses and what belongs in each layer</td></tr>
+      <tr><td>Critical domain rules</td><td>Rules a wrong default would break: numeric types, rounding, time source, delete policy</td></tr>
+      <tr><td>API or UI conventions</td><td>Error shape, status codes, auth; for a client: all network access in one module, no business rules</td></tr>
+      <tr><td>Testing</td><td>Test style, fixtures, one marker or tag per phase, exact test names from the plan</td></tr>
+      <tr><td>Definition of done</td><td>The environment block states the general one (suite green; lint clean on the files the phase touched); add what is specific to the project: build clean, contract exported, exact test names from the plan</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> When a phase produces code you don't like, fix the convention in <code>CLAUDE.md</code>, not in that phase's prompt. The next phase then gets it right without being told.</p></li>
+  <li><p><strong>College Harness example:</strong> A rule added after phase 9 — grade arithmetic uses Decimal — was followed by phase 10 without being repeated. On the client, grades are shown with two decimals via formatGrade was followed by the next phase in the same way.</p></li>
+</ul>
+<h3 id="prepare-the-per-project-harness">5.2 /prepare — the per-project harness</h3>
+<p><code>/prepare</code> turns a repository into one ralph can run in and whose gates can be trusted. It follows the pattern of the other commands: a thin router, a read-only inspector that audits, and a writer that owns every file shape (<a href="#figura-6">Figure 6</a>).</p>
+<pre class="codigo">/prepare [path] [--check] [--plan &lt;file&gt;]</pre>
+<p><a href="#tabela-9">Table 9</a> lists its steps:</p>
+<div class="tabela-bloco" id="tabela-9">
+  <p class="legenda"><b>Table 9 ·</b> The steps of /prepare</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 17%">Step</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td>Audit</td><td><code>prepare-inspector</code> runs 15 read-only checks and proposes one fix per finding</td></tr>
+      <tr><td>Checkpoint</td><td>One question: which fix groups to apply. Nothing is written or installed before it</td></tr>
+      <tr><td>Environment</td><td>Creates <code>.venv</code> with an interpreter that satisfies <code>requires-python</code>, then runs the install command</td></tr>
+      <tr><td>Write</td><td><code>prepare-writer</code> writes the tooling, the environment block and the test scope</td></tr>
+      <tr><td>Verify</td><td>The hook parses and does nothing outside its scope, settings are valid, the block is present once, test collection is clean, the plan dry-runs</td></tr>
+      <tr><td>Verdict</td><td>READY, READY WITH WARNINGS or NOT READY; the manual actions left; the exact ralph command to run next</td></tr>
+    </tbody>
+  </table>
+</div>
+<figure class="figura" id="figura-6">
+  <img src="assets/figura-6.png" alt="Figure 6 — How /prepare prepares a repository. --check stops after the audit.">
+  <figcaption class="legenda"><b>Figure 6 ·</b> How /prepare prepares a repository. --check stops after the audit.</figcaption>
+</figure>
+<h4 id="the-four-fix-groups">The four fix groups</h4>
+<p><a href="#tabela-10">Table 10</a> lists the four fix groups:</p>
+<div class="tabela-bloco" id="tabela-10">
+  <p class="legenda"><b>Table 10 ·</b> The four fix groups of /prepare and what each touches</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 23%">Group</th><th>Touches</th></tr></thead>
+    <tbody>
+      <tr><td>Harness tooling</td><td><code>.claude/agents/test-runner.md</code>, <code>.claude/hooks/bc-format-edited.sh</code>, and <code>.claude/settings.json</code> (merged, never replaced)</td></tr>
+      <tr><td>Environment block</td><td>The <code>&lt;bc-harness-env&gt;</code> block in <code>AGENTS.md</code> — or in <code>CLAUDE.md</code> when there is no <code>AGENTS.md</code></td></tr>
+      <tr><td>Test scope</td><td>Only the <code>testpaths</code> key of the test runner's configuration</td></tr>
+      <tr><td>Create environment</td><td><code>python -m venv .venv</code> (if absent) and the install command — both shown verbatim before you approve</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> Run <code>/prepare --check</code> first. It writes and runs nothing, and its report is the fastest review of a repository you are about to hand to ralph.</p></li>
+</ul>
+<h4 id="the-15-checks">The 15 checks</h4>
+<p><a href="#tabela-11">Table 11</a> lists the 15 checks:</p>
+<div class="tabela-bloco" id="tabela-11">
+  <p class="legenda"><b>Table 11 ·</b> The 15 checks of the /prepare audit</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 8%">#</th><th style="width: 24%">Check</th><th>Finds</th></tr></thead>
+    <tbody>
+      <tr><td>C1</td><td>Conventions file</td><td>No <code>AGENTS.md</code> / <code>CLAUDE.md</code>; a missing or stale environment block</td></tr>
+      <tr><td>C2</td><td>Environment</td><td>No <code>.venv</code>; test runner not importable; broken dependencies</td></tr>
+      <tr><td>C3</td><td>Install command</td><td>The first usable of <code>uv.lock</code>, <code>poetry.lock</code>, the requirements files or a JS lockfile — a lockfile whose tool is missing (or poetry without an in-project venv) is skipped, with a warning</td></tr>
+      <tr><td>C4</td><td>Gate-2 command</td><td>Exactly what ralph will run as gate 2</td></tr>
+      <tr><td>C5</td><td>Test collection</td><td>Collection errors; files collected outside the test folders — found statically when there is no venv yet</td></tr>
+      <tr><td>C6</td><td>Live-test risk</td><td>Tests that open real database, HTTP or cloud clients without mocks</td></tr>
+      <tr><td>C7</td><td>Formatter drift</td><td>Files whose indentation disagrees with the formatter's configuration — files in the formatter's exclude list don't count</td></tr>
+      <tr><td>C8</td><td>pre-commit</td><td>A <code>ruff --fix</code> hook that can delete imports (no <code>--unfixable F401</code>)</td></tr>
+      <tr><td>C9</td><td>Secrets exposure</td><td><code>.env</code> files present and loaded automatically — names only, never content — including a <code>.env</code> in any parent folder that a bare <code>load_dotenv()</code> would reach (a blocker)</td></tr>
+      <tr><td>C10</td><td>Side-effect surface</td><td>Where the code reaches databases, APIs (reads too), cloud SDKs and queues</td></tr>
+      <tr><td>C11</td><td>Git</td><td>Not a repository; on the default branch; a dirty tree</td></tr>
+      <tr><td>C12</td><td>test-runner</td><td>A missing or hand-written subagent</td></tr>
+      <tr><td>C13</td><td>Format hook</td><td>A missing hook; a formatter hook of another tool already present</td></tr>
+      <tr><td>C14</td><td>Phase plan</td><td>Headings that break ralph's <code>## Phase N:</code> contract</td></tr>
+      <tr><td>C15</td><td>Runners</td><td>OS, <code>claude</code> CLI, bash — <code>ralph.py</code> or <code>ralph.sh</code></td></tr>
+    </tbody>
+  </table>
+</div>
+<p>Each finding has a severity. A <strong>blocker</strong> means ralph cannot run or a gate would lie; a <strong>warning</strong> means it runs but something will bite; <strong>info</strong> is a fact the writer needs. Any open blocker makes the verdict NOT READY.</p>
+<h3 id="what-prepare-writes">5.3 What /prepare writes</h3>
+<p><a href="#tabela-12">Table 12</a> lists what /prepare writes:</p>
+<div class="tabela-bloco" id="tabela-12">
+  <p class="legenda"><b>Table 12 ·</b> The files /prepare writes and what they contain</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 32%">File</th><th>Content</th></tr></thead>
+    <tbody>
+      <tr><td><code>.claude/agents/test-runner.md</code></td><td>Runs exactly the gate-2 command, or a subset, and returns a short PASS/FAIL, so test output doesn't fill the phase's context. On Windows it has the PowerShell tool as well as Bash</td></tr>
+      <tr><td><code>.claude/hooks/bc-format-edited.sh</code></td><td>After every edit: formats and lints the file with the project's own tools, only inside the source and test folders and never a file the formatter excludes (<code>--force-exclude</code>); F401 stays unfixable; an edited test file is run, and a failure goes back to the agent</td></tr>
+      <tr><td><code>.claude/settings.json</code></td><td>The hook's <code>PostToolUse</code> entry, merged into your settings</td></tr>
+      <tr><td><code>&lt;bc-harness-env&gt;</code> block</td><td>Interpreter; install, test and lint commands; where tests live; which side effects tests must mock; where the spec is; the definition of done — lint clean on the files the phase created or edited, so old findings elsewhere never block a phase</td></tr>
+      <tr><td><code>testpaths</code></td><td>Only when files outside the test folders would be collected</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos">
+  <li>Generated files carry a Generated by /prepare marker. A hand-written test-runner or hook is never overwritten.</li>
+  <li>It wires the tools your project already configures. With no formatter configured, the hook formats nothing.</li>
+  <li>It never touches application code and never runs your test suite, scripts or application: test collection and the dry run are its only executions besides the environment commands you approve.</li>
+</ul>
+<ul class="pontos callout">
+  <li><p><strong>The environment block is generated:</strong> Re-run <code>/prepare</code> to change it; edits inside <code>&lt;bc-harness-env&gt;</code> are overwritten. Your own rules go outside it — <code>/ai-context</code> and <code>/prepare</code> each rewrite only their own content, and keep every other block as it is.</p></li>
+</ul>
+<h3 id="environment-and-manifests">5.4 Environment and manifests</h3>
+<ul class="pontos">
+  <li>Python: on a new project, put only the tooling sections (<code>[tool.black]</code>, <code>[tool.ruff]</code>, <code>[tool.pytest.ini_options]</code>) in <code>pyproject.toml</code>. <code>/prepare</code> creates the <code>.venv</code> and, when dependency manifests exist, installs them; otherwise phase 1 installs the dependencies.</li>
+  <li>Node: a <code>package.json</code> with <code>test</code>, <code>build</code> and <code>lint</code> scripts. Check template versions actually install together (one vite, one TypeScript) before phase 1.</li>
+  <li>Client projects: export the server's contract (for FastAPI, <code>app.openapi()</code> to <code>docs/openapi.json</code>) into the client, and re-export after every server phase that changes it. <code>/prepare</code> does not do this.</li>
+</ul>
+<h3 id="dry-run">5.5 Dry run</h3>
+<p>Once a plan exists, <code>/prepare</code> runs the dry run for you at the end: it checks the headings, splits the plan, and confirms one prompt per phase in <code>.phases/prompts/</code>. Read one prompt — it is exactly what the agent will receive. By hand:</p>
+<pre class="codigo">python &lt;harness&gt;/scripts/ralph.py --dry-run --no-git --yes</pre>
+<h3 id="preparing-an-existing-codebase">5.6 Preparing an existing codebase</h3>
+<p>On a codebase that already exists, the order changes: document it, prepare it, then plan the feature.</p>
+<pre class="codigo">/ai-context              # AGENTS.md + docs/agents/ from the code
+/prepare --check         # audit only: writes and runs nothing
+/prepare                 # approve the fix groups
+/plan "&lt;feature&gt;"        # SPEC, PLAN, PHASES
+/prepare                 # validates and dry-runs the new PHASES.md</pre>
+<p>An existing repository brings problems a new one doesn't have. The audit finds them before ralph does:</p>
+<ul class="pontos">
+  <li><strong>Scripts that look like tests.</strong> A CLI script named <code>scripts/test_import.py</code> is collected by pytest and turns gate 2 red before phase 1 writes a line. Test scope sets <code>testpaths</code>.</li>
+  <li><strong>Formatter drift.</strong> With the formatter set to tabs and files indented with spaces, the first edit of such a file rewrites all of it. Either make one formatting-only commit first (review it with <code>git diff -w</code>), or list those files in the formatter's exclude list — for ruff, <code>[tool.ruff.format] exclude</code>, plus <code>per-file-ignores</code> for import order and blank lines — so no hook ever reformats them.</li>
+  <li><strong>Secrets next to the code.</strong> When <code>.env</code> files exist and the code loads them automatically, a phase could reach a real database. Run ralph from a git worktree without them, on a feature branch. A bare <code>load_dotenv()</code> searches parent folders too, and a worktree next to the repository shares its parent: move that <code>.env</code> away, or make the code load only its own files.</li>
+</ul>
+<ul class="pontos callout">
+  <li><p><strong>Existing codebase example:</strong> data-engine, a Python ETL service with three e-commerce importers, was prepared for new ones. The audit found pytest collecting eight scripts that weren't tests — three of them live imports (6 collection errors: gate 2 red from the start); 54 files that didn't match the tabs formatter — among them the dispatcher every importer edits; and a bare <code>load_dotenv()</code> that reached a <code>.env</code> of another project in the parent folder. The fixes: <code>testpaths</code>; the 54 legacy files listed in the formatter's exclude list, so edits to them stay minimal; and the code changed to load only its own <code>.env</code> files. The same run exposed two hook bugs on Windows, fixed in 0.3.6.</p></li>
+</ul>
+<h4 id="stage-2-checklist">Stage 2 checklist</h4>
+<ul class="pontos">
+  <li><code>CLAUDE.md</code> = <code>AGENTS.md</code>, with the conventions of 5.1.</li>
+  <li><code>/prepare</code> gives the verdict READY — or only warnings you have decided to accept.</li>
+  <li>Every manual action in its report is done.</li>
+  <li>The dry run extracts the expected number of phases.</li>
+</ul>
+<h2 id="stage-3-build-one-phase-at-a-time">6. Stage 3 — Build, one phase at a time</h2>
+<p>ralph hands each <code>## Phase N:</code> block to a fresh Claude session, then decides — without trusting the agent — whether the phase is done. A red gate starts a fix cycle in a new session with the real failure (up to 3 attempts) (<a href="#figura-7">Figure 7</a>).</p>
+<figure class="figura" id="figura-7">
+  <img src="assets/figura-7.png" alt="Figure 7 — How ralph validates each phase.">
+  <figcaption class="legenda"><b>Figure 7 ·</b> How ralph validates each phase.</figcaption>
+</figure>
+<p><a href="#tabela-13">Table 13</a> compares the two runners:</p>
+<div class="tabela-bloco" id="tabela-13">
+  <p class="legenda"><b>Table 13 ·</b> ralph.sh and ralph.py compared</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 17%"></th><th style="width: 42%">ralph.sh</th><th>ralph.py</th></tr></thead>
+    <tbody>
+      <tr><td>Runs on</td><td>bash (Git Bash on Windows)</td><td>Python, natively on Windows</td></tr>
+      <tr><td>Git</td><td>Required, clean tree; one commit per phase</td><td>Optional (<code>--no-git</code>, which lists changed files instead); with git, one commit per phase, <code>.phases/</code> kept out (0.7.1+)</td></tr>
+      <tr><td>Gates</td><td>G0–G3, G3 an independent verifier on every phase</td><td>G0–G3 (0.7.0+), G3 an independent verifier, <code>--verify auto</code> by default; your review still follows (<code>--step</code>)</td></tr>
+      <tr><td>Progress</td><td>Live panel in a second terminal (<code>ralph-watch.sh</code>)</td><td><strong>Starting</strong> / <strong>Finished</strong> lines per task in the same terminal (0.5.0+, <code>--progress</code>)</td></tr>
+    </tbody>
+  </table>
+</div>
+<h3 id="the-routine-for-every-phase">6.1 The routine for every phase</h3>
+<ol class="passos">
+  <li><p><strong>Back up</strong> the project (a zip without <code>.venv</code> / <code>node_modules</code>), unless git does it for you.</p></li>
+  <li><p><strong>Run one phase:</strong> <code>python &lt;harness&gt;/scripts/ralph.py --no-git --step --yes</code>, saving the output to your run-log folder.</p></li>
+  <li><p><strong>Review it</strong> with the checklist of 6.2. With two windows (chapter 3), hand the saved output to your Claude Desktop session and go through the checklist with it; the decision stays yours.</p></li>
+  <li><p><strong>Record</strong> a short note: time, files, tests, what you checked, what you found.</p></li>
+  <li><p><strong>Act</strong> on findings (6.3, chapter 7), then run the next phase.</p></li>
+</ol>
+<p><a href="#figura-8">Figure 8</a> shows the routine.</p>
+<figure class="figura" id="figura-8">
+  <img src="assets/figura-8.png" alt="Figure 8 — The routine: ralph checks the suite and each task; you check what they cannot see.">
+  <figcaption class="legenda"><b>Figure 8 ·</b> The routine: ralph checks the suite and each task; you check what they cannot see.</figcaption>
+</figure>
+<h4 id="following-a-phase-while-it-runs">Following a phase while it runs</h4>
+<p>A phase takes from a few minutes to over half an hour in one agent session, and that session only replies at the end. Since 0.5.0, <code>ralph.py</code> shows where it is while it works. The prompt asks the agent to write <code>RALPH-TASK &lt;n&gt; START</code> before item n and <code>RALPH-TASK &lt;n&gt; DONE</code> once its code and tests are ready — the same protocol <code>ralph.sh</code> uses for its live panel — and ralph turns those markers into lines like these:</p>
+<pre class="codigo">[12:41:44]   session started — the agent reads the conventions and sources first
+[12:45:21]   › Starting task 1/7: Vendor the normalizer  (+3m 37s)
+[12:46:29]     tests: 6 passed in 1.37s
+[12:46:31]   + Finished task 1/7: Vendor the normalizer  (took 1m 10s, 6 edits)
+[12:46:31]   › Starting task 2/7: Vendor brphon.py  (+4m 46s)</pre>
+<ul class="pontos">
+  <li><strong>The first minutes are quiet.</strong> The agent reads CLAUDE.md, the plan and the sources before task 1; the session-started line tells you it is running.</li>
+  <li><strong>Test runs</strong> — the test-runner subagent, or <code>pytest</code> in a shell — print their pass/fail summary, in red when something fails.</li>
+  <li><strong>“no DONE marker”</strong> or <strong>“task 3 was not announced”</strong> means the agent skipped the protocol: that task's work is inside the neighbouring times. It is progress only, never a verdict — gate 2 and your review still decide.</li>
+  <li><strong>On a fix cycle</strong> the agent announces each fix with a <code>RALPH-FIX: &lt;what&gt;</code> line.</li>
+  <li><code>--progress tools</code> also prints every file edit and shell command; <code>--progress off</code> prints only the final reply.</li>
+  <li><strong>The phase log</strong>, <code>.phases/logs/&lt;phase&gt;.log</code>, keeps these lines and the agent's final reply; the raw event stream is in <code>&lt;phase&gt;.jsonl</code> beside it, for when you need to see exactly what the agent did. Since 0.7.5 the <code>engine finished</code> and <code>COMPLETE</code> lines also show the cost, for example <code>engine finished (+6m 52s, 27 edits, $1.47)</code>, and the final report adds a line such as <code>Cost: $1.47 at API prices · tokens 1.4M in (1.3M from cache) · 25k out</code>, with the plan's total so far. On a subscription the amount is what the same work would cost through the API. Since 0.8.0, <code>python ralph.py --summary</code> (or <code>--summary 3</code> for one phase) condenses those event logs: per session, its outcome, time, cost, tools, files edited, test runs, failed commands, RALPH-* lines and the verifier's verdicts. It also writes <code>.phases/summary.md</code>, the file to hand to the Desktop session. Every attempt is kept now; run it before the next <code>--step</code>, which clears the logs.</li>
+</ul>
+<ul class="pontos">
+  <li><strong>Cost after every phase (0.12.0+).</strong> Each phase ends with two lines, always in dollars and tokens: what the phase cost, every attempt and the verifier included, and what the plan has cost so far — <code>cost: this phase $2.87 · tokens 4.7M in (4.6M from cache) · 36k out</code> and <code>cost: plan so far $9.65 · tokens 15.2M in (14.9M from cache) · 120k out</code>, with the cap's remainder when one is set (6.4). A session the agent leaves waiting on a background task, such as a test suite it started, prints <code>session resumed</code> when it continues, and its tokens are added up (0.11.2). The final report ends with the exact command for the next phase (0.11.1).</li>
+</ul>
+<h4 id="gate-2-baseline-failures-that-were-already-there">Gate 2 baseline — failures that were already there (0.11.0+)</h4>
+<p>A test that already fails before a phase is not that phase's fault, but a red suite used to fail it anyway, and the fix cycle would rewrite unrelated tests inside the feature's commit. Since 0.11.0, before the first phase of a run, <code>ralph.py</code> runs the suite once and records the tests that already fail:</p>
+<pre class="codigo">[20:06:53] Gate 2 baseline: 2 test(s) already fail before phase 1. A phase fails only
+[20:06:53] on new failures; these are reported, not fixed (fix them in a change of their own):
+    - tests/examples/test_age_manual_steps.py::test_pending_table_matches_section_15
+[20:17:51]   gate 2 PASSED — red only on 2 test(s) that already failed before this run (baseline)</pre>
+<ul class="pontos">
+  <li><strong>Only new failures fail a phase.</strong> The fix cycle is told which tests are new, and to leave the old ones as they are — never to edit them to make the suite pass.</li>
+  <li><strong>Fixed tests drop out</strong> of the baseline; the final report lists those still failing. Fix them in a change of their own.</li>
+  <li><strong>Reused across `--step` runs.</strong> The baseline is kept in <code>.phases/baseline.json</code> and reused while the code is unchanged; plans and logs under <code>.spec/</code> and <code>.phases/</code> don't count (0.11.1). The first <code>--step</code> after a code change runs the suite once more.</li>
+  <li><strong>Only what can be named.</strong> ralph reads pytest's <code>FAILED</code> / <code>ERROR</code> lines; when it cannot name every failing test, any red suite fails a phase, as before. <code>--baseline off</code> turns it off.</li>
+</ul>
+<h4 id="gate-3-the-independent-verifier-0-7-0">Gate 3 — the independent verifier (0.7.0+)</h4>
+<p>After gates 0–2, <code>ralph.py</code> can start a second, short session — the verifier — that reads the code and gives each <code>- [ ]</code> and <code>- [x]</code> task of the phase a verdict. It is told gate 2's result, since it does not run the whole suite; cut tasks (<code>- [-]</code>) are not checked.</p>
+<pre class="codigo">[14:02:10]   gate 3: independent verifier — 3 task(s), model sonnet, shell
+    + TASK 1: Vendor the normalizer
+    + TASK 2: Vendor brphon.py
+    × TASK 3: Add the CLI entry point — no test for --dry-run
+[14:03:02]   gate 3 FAILED — 1 of 3 task(s) incomplete</pre>
+<ul class="pontos">
+  <li><strong>When it runs.</strong> <code>--verify auto</code> (the default) skips it only when the first attempt wrote code and turned a real test suite green. It runs when the session wrote nothing, on every fix cycle, and while the project has no test command yet. <code>--verify always</code> runs it on every attempt; <code>--verify off</code> or <code>--no-verify</code>, never. Since 0.7.2 it also runs on a phase that failed in an earlier run (<code>.phases/.failed</code>) — say one that first stopped for a manual step and was then implemented — even when that first attempt is clean.</li>
+  <li><strong>What a failure does.</strong> Any INCOMPLETE, or a task left without a verdict, starts a fix cycle whose prompt lists the verifier's reasons. A verifier that crashes or answers without verdicts is run once more before the gate fails, so a flaky verifier does not cost an implementation attempt.</li>
+  <li><strong>What it may use.</strong> <code>--verify-access shell</code> (the default) gives it Read, Glob, Grep and a pre-approved shell for quick checks such as a single test — no permission prompts, but it is told, not forced, to change nothing. <code>--verify-access read-only</code> leaves it only Read, Glob and Grep, so it cannot change anything.</li>
+  <li><strong>Model and cost.</strong> <code>--verify-model</code> picks its model (default <code>sonnet</code>). Each run is one more short session, and its time counts against the appetite (6.4).</li>
+  <li><strong>Defaults for every run</strong> come from <code>RALPH_VERIFY</code>, <code>RALPH_VERIFY_ACCESS</code> and <code>RALPH_VERIFY_MODEL</code>; the verifier's log is <code>.phases/logs/&lt;phase&gt;.verify-&lt;n&gt;.log</code>.</li>
+</ul>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> The verifier confirms that each task is in the code. It does not replace your review: it cannot compare a report with reality, probe a rule with random inputs, or tell that a request sends the wrong id (6.2).</p></li>
+</ul>
+<h3 id="the-review-checklist-after-gate-3">6.2 The review checklist (after gate 3)</h3>
+<p><code>ralph.py</code>'s verifier (6.1) confirms that every task is in the code. This checklist is still yours: it covers what reading the code cannot settle — numbers in a report, rules that fail on inputs no test tried, requests that send the wrong thing. Since 0.7.6 ralph also flags, after the file list, every changed file that is protected or outside the areas the phase names, and repeats the list in the final report and the phase log: look at those changes first. Since 0.13.0, <code>--scope-check deny</code> also stops those edits as they happen: a hook blocks the agent's Edit or Write of a protected file the phase does not name, the agent is told why and goes on, and ralph lists what was blocked after the phase. Shell commands are not checked, so the warning still matters (<a href="#tabela-14">Table 14</a>).</p>
+<div class="tabela-bloco" id="tabela-14">
+  <p class="legenda"><b>Table 14 ·</b> The review checklist after gate 3</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 28%">Check</th><th style="width: 37%">How</th><th>What it catches</th></tr></thead>
+    <tbody>
+      <tr><td>Did the phase change anything?</td><td>ralph's file list</td><td>A phase where the agent stopped to ask a question</td></tr>
+      <tr><td>Does the report match reality?</td><td>Count and run things yourself</td><td>Wrong numbers in the agent's summary</td></tr>
+      <tr><td>Do the plan's test names exist?</td><td>Search the tests for each name (since 0.9.0 ralph's gate 2b does this after the suite passes)</td><td>Skipped or renamed tests</td></tr>
+      <tr><td>Suite, lint, build, boot</td><td>The commands of <code>CLAUDE.md</code></td><td>Anything gate 2 didn't run</td></tr>
+      <tr><td>Are the rules right?</td><td>Read the code of each rule; probe numeric rules with many random inputs</td><td>Bugs no test expressed</td></tr>
+      <tr><td>Do tests check what is sent?</td><td>Look for assertions on payloads, not only on screen state</td><td>Wrong ids or fields sent to the server</td></tr>
+      <tr><td>Did the agent report limits?</td><td>Read the end of its reply</td><td>Partial phases; contract gaps</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> Phase 1's report said "21 tables"; the migrations created 27. The grade calculator passed 153 tests; a probe with 200,000 random grades found 6,556 wrong results (floating-point sums). A client test checked that a button enabled but never the request — which sent the wrong id.</p></li>
+</ul>
+<h3 id="decide-the-outcome">6.3 Decide the outcome</h3>
+<p><a href="#tabela-15">Table 15</a> lists what you may see after a phase, and what to do:</p>
+<div class="tabela-bloco" id="tabela-15">
+  <p class="legenda"><b>Table 15 ·</b> What you see after a phase, and what to do</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 38%">What you see</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>All checks pass</td><td>Accept; next phase</td></tr>
+      <tr><td>A code bug</td><td>Fix it, add a regression test, and add the rule to <code>CLAUDE.md</code> (chapter 7)</td></tr>
+      <tr><td>No files changed, tasks still <code>[ ]</code></td><td>The agent asked something. ralph.py does not mark it done; answer in the spec or <code>CLAUDE.md</code>, re-run</td></tr>
+      <tr><td>Files changed, but the agent reports what it couldn't build</td><td>Remove the phase from <code>.phases/.progress</code>; route the gap upstream; re-run later</td></tr>
+      <tr><td>The agent found a problem outside the phase</td><td>Verify it; fix it as the developer or plan it</td></tr>
+      <tr><td>A red suite after 3 attempts</td><td>Read the log in <code>.phases/logs/</code>; restore the backup if the code is worse</td></tr>
+      <tr><td>ralph reports gate 3 FAILED (× TASK n)</td><td>The verifier found a task missing; the fix cycle already got its reason. Still failing after 3 attempts: read <code>.phases/logs/&lt;phase&gt;.verify-&lt;n&gt;.log</code> — a real gap goes upstream (chapter 7); a wrong verdict means the task's acceptance criteria need sharpening in the plan, or re-run that phase with <code>--no-verify</code> and review it yourself</td></tr>
+      <tr><td>Wrong interpreter, test command or hook behaviour</td><td>Re-run <code>/prepare</code>; never hand-edit the <code>&lt;bc-harness-env&gt;</code> block</td></tr>
+      <tr><td>ralph stops: APPETITE (exit code 3)</td><td>The plan outgrew its budget: hammer the scope, re-bet with a reason, or stop (6.4)</td></tr>
+      <tr><td>ralph stops: DISCOVERED WORK (exit code 3)</td><td>A session reported work outside its phase: mark each item no-go or planned, and plan it upstream (7.2, 7.3), or answer <code>[c]hoose</code> to have a solution proposed and written into the plan (6.4)</td></tr>
+      <tr><td>A task shown as not announced, or finished with “no DONE marker”</td><td>The agent skipped the progress protocol. Progress only, not a verdict: review that task's work as usual (6.1, 6.2)</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> Read the agent's summary as a lead, not as a result. It is usually right — and still contained a wrong number in the very first phase.</p></li>
+</ul>
+<h4 id="ralph-options-you-will-use">ralph options you will use</h4>
+<p><a href="#tabela-16">Table 16</a> lists the options:</p>
+<div class="tabela-bloco" id="tabela-16">
+  <p class="legenda"><b>Table 16 ·</b> The ralph options you will use</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 29%">Option</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td><code>--step</code></td><td>Run the next pending phase, then stop</td></tr>
+      <tr><td><code>--only N</code></td><td>Run phase N only (e.g. after editing its tasks)</td></tr>
+      <tr><td><code>--dry-run</code></td><td>Split and write prompts; invoke nothing</td></tr>
+      <tr><td><code>--no-git</code></td><td>Never run git; list changed files instead</td></tr>
+      <tr><td><code>--yes</code></td><td>Skip the confirmation prompt</td></tr>
+      <tr><td><code>--test-cmd "..."</code></td><td>Force the gate 2 command</td></tr>
+      <tr><td><code>--input &lt;file&gt;</code></td><td>Run another plan, e.g. a feature's <code>PHASES.md</code></td></tr>
+      <tr><td><code>--no-limit-wait</code></td><td>Stop at an account limit instead of waiting for the reset (chapter 8)</td></tr>
+      <tr><td><code>--progress tasks|tools|off</code></td><td>What to show while a phase runs: each task and test run (the default), also every edit and command, or only the final reply (6.1)</td></tr>
+      <tr><td><code>--on-budget ask|stop|ignore</code></td><td>At an appetite or discovered-work stop: ask (the default; it stops when there is no terminal), stop, or report and continue. --yes never answers it</td></tr>
+      <tr><td><code>--appetite-phases N</code> / <code>--appetite-minutes M</code></td><td>Override the plan's appetite for one run</td></tr>
+      <tr><td><code>--appetite-cost CAP</code> / <code>--appetite-cost-unit usd|tokens</code></td><td>Cap the plan's cost for one run: <code>15</code> or <code>$15</code> in dollars at API prices, <code>20M</code> or <code>800k</code> tokens; without it nothing is capped (6.4)</td></tr>
+      <tr><td><code>--baseline auto|off</code></td><td>Gate 2 baseline: record the tests that already fail before the first phase and fail a phase only on new ones (the default), or off (6.1)</td></tr>
+      <tr><td><code>--scope-check warn|deny|off</code></td><td>After each phase, warn about changed files that are protected or outside the phase's areas (<code>warn</code>, the default); also block the agent's edits of protected files while the sessions run (<code>deny</code>, 0.13.0); or <code>off</code> (6.2)</td></tr>
+      <tr><td><code>--verify auto|always|off</code></td><td>Gate 3, the independent verifier: auto (the default) skips it only after a clean first attempt of a phase that has not failed before; always runs it on every attempt; off never (6.1)</td></tr>
+      <tr><td><code>--no-verify</code></td><td>Same as <code>--verify off</code></td></tr>
+      <tr><td><code>--verify-access shell|read-only</code></td><td>What the verifier may use: a pre-approved shell for quick checks (the default), or only Read, Glob and Grep</td></tr>
+      <tr><td><code>--verify-model &lt;model&gt;</code></td><td>The verifier's model (default sonnet)</td></tr>
+    </tbody>
+  </table>
+</div>
+<h3 id="the-appetite-when-the-work-outgrows-its-budget">6.4 The appetite — when the work outgrows its budget</h3>
+<p>The appetite comes from Basecamp's Shape Up: fix the time, let the scope vary. A plan can declare how much it is worth, and when the work outgrows that, <strong>you</strong> decide what gives — never the loop. It is optional: with no appetite line, or with <code>&lt;!-- appetite: none --&gt;</code>, ralph runs without any limit, as before. Before every phase <code>ralph.py</code> checks four signals (<a href="#tabela-17">Table 17</a>):</p>
+<div class="tabela-bloco" id="tabela-17">
+  <p class="legenda"><b>Table 17 ·</b> The four signals ralph checks before every phase</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 27%">Signal</th><th>Fires when</th></tr></thead>
+    <tbody>
+      <tr><td>Plan growth</td><td>The plan has more active phases than <code>phases=</code> — a phase whose every task was cut doesn't count</td></tr>
+      <tr><td>Time burn</td><td>Agent-minutes spent, or projected (spent + average per finished phase × phases left), exceed <code>agent-minutes=</code>. Only the engine's own time counts — fix cycles included, usage-limit waits excluded</td></tr>
+      <tr><td>Cost burn</td><td>The plan's cost, spent or projected the same way, exceeds the cost cap: <code>cost-usd=</code> or <code>tokens=</code> in the appetite line, or <code>--appetite-cost</code> for one run (0.12.0+). Tokens count input, cache and output</td></tr>
+      <tr><td>Discovered work</td><td>A session reported work outside its phase with a <code>RALPH-DISCOVERED:</code> line in its final reply</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>Then it asks:</p>
+<pre class="codigo">APPETITE: the work is about to blow through the budget
+  - the plan has 11 active phases, the appetite is 10
+  [h]ammer scope · [r]e-bet · [s]top (circuit breaker)?</pre>
+<p><a href="#tabela-18">Table 18</a> lists the choices:</p>
+<div class="tabela-bloco" id="tabela-18">
+  <p class="legenda"><b>Table 18 ·</b> The choices at an APPETITE stop and what ralph does</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 27%">Choice</th><th>What ralph does</th></tr></thead>
+    <tbody>
+      <tr><td>Hammer the scope</td><td>You pick tasks to cut; they become <code>- [-]</code> in the plan — neither pending nor done, and agents are told to skip them</td></tr>
+      <tr><td>Re-bet</td><td>New values and a mandatory reason, appended as <code>&lt;!-- appetite-override: phases=12 reason="..." date=... --&gt;</code>, so every increase stays on record. With a cost cap it asks for the new cap, showing what was spent and projected, and the run goes on (0.12.0)</td></tr>
+      <tr><td>No-go (discovered work)</td><td>Written as <code>&lt;!-- no-go: ... --&gt;</code> and sent with every later prompt, so it isn't rediscovered</td></tr>
+      <tr><td>Planned (discovered work)</td><td>You have added it to the plan with /init or /plan — where the phase appetite is checked again</td></tr>
+      <tr><td>Choose a solution (discovered work, 0.6.0+)</td><td>Answer <code>[c]hoose</code>: a read-only Claude session proposes two to four solutions (a task for a pending phase, or a no-go); pick one or type your own. A no-go is recorded as above. A plan solution is written into a pending phase by a second session that edits only the plan and spec files; the item becomes <code>[planned]</code> only if the plan really changed, and ralph re-splits the phases so the next prompt carries the task. Since 0.7.4 that session cannot raise the budget: ralph restores any <code>appetite</code>, <code>appetite-override</code> or <code>no-go</code> line it changed, and if the new task takes the plan past its appetite, the next run stops at the appetite check for you to re-bet</td></tr>
+      <tr><td>Stop</td><td>The circuit breaker: the remaining phases stay pending</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos">
+  <li>The time ledger is <code>.phases/appetite.json</code> and the discovered items are in <code>.phases/discovered.md</code> (<code>[open]</code>, <code>[planned]</code> or <code>[no-go]</code>); both survive re-splits, like <code>.progress</code>. Since 0.7.2 each item also records its plan (<code>· plan &lt;path&gt;</code>): only that plan's no-gos are copied into it and sent with its prompts, and only its open items are asked about. Since 0.7.5 the ledger also keeps each phase's <code>cost_usd</code> and <code>tokens</code>; since 0.12.0 the cost can also be capped.</li>
+  <li><strong>A re-bet replaces the command line (0.12.0).</strong> A value re-bet in the plan replaces <code>--appetite-cost</code>, <code>--appetite-minutes</code> or <code>--appetite-phases</code> for the rest of that run, so the same question does not come back.</li>
+  <li>Without a terminal to ask — a background run, a pipe, an IDE task — ralph stops with <strong>exit code 3</strong> and prints what to edit. <code>--yes</code> never answers this question.</li>
+  <li>/plan and /init:project-phases apply the same rule while planning: they never write a plan past <code>phases=</code> without asking (chapter 11).</li>
+</ul>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> College Harness ran without an appetite, and its four spec gaps became API phases 11–14 with no budget question. With <code>phases=10</code>, phase 11 (the first secretary) would have been a clear re-bet: without it nobody can sign in. Phase 12 (<code>GET /api/me</code>) was exactly the choice the owner made — show the email or add the endpoint — framed as hammer the scope or re-bet.</p></li>
+  <li><p><strong>Rule:</strong> A re-bet is fine; a silent one is not. Every increase is an <code>appetite-override</code> line with its reason. Not even the session that writes a <code>[c]hoose</code> solution into the plan may re-bet for you (0.7.4).</p></li>
+</ul>
+<h2 id="when-the-review-finds-something">7. When the review finds something</h2>
+<p>Fix every problem where the knowledge lives. A fix made only in the code, or only in a downstream document, is lost the next time that file is regenerated or the next phase repeats the mistake (<a href="#figura-9">Figure 9</a>).</p>
+<figure class="figura" id="figura-9">
+  <img src="assets/figura-9.png" alt="Figure 9 — Where each kind of problem is fixed.">
+  <figcaption class="legenda"><b>Figure 9 ·</b> Where each kind of problem is fixed.</figcaption>
+</figure>
+<h3 id="a-code-bug">7.1 A code bug</h3>
+<ul class="pontos">
+  <li>Fix it yourself, as the developer, and add a regression test that fails on the old code.</li>
+  <li>If the bug came from a missing convention, add the rule to <code>CLAUDE.md</code> (and <code>AGENTS.md</code>), outside the <code>&lt;bc-harness-env&gt;</code> block.</li>
+  <li>If it came from the environment — wrong interpreter, test command or test scope — re-run <code>/prepare</code> instead of patching it by hand.</li>
+  <li>If the fix raises a question only the product owner can answer, stop and ask — then record the answer in <code>project-description.md</code>.</li>
+</ul>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> The exact-decimal fix broke another test (3.66 instead of 3.67), which raised a policy question: how is a final grade rounded? The owner chose half-up to two decimals; it went into the description and into <code>CLAUDE.md</code>.</p></li>
+</ul>
+<h3 id="a-gap-in-the-specification">7.2 A gap in the specification</h3>
+<ol class="passos">
+  <li><p>Add the story or acceptance criterion to <code>user-stories.md</code> (keep the exact <code>"As a"</code> persona format — the self-check counts it).</p></li>
+  <li><p>Run <code>/init</code>: it reports the schema and plan as stale. Re-run the schema (usually only the stamp changes), then the plan: it appends a new phase and leaves the existing ones untouched.</p></li>
+  <li><p>With an appetite, the plan never grows past it silently: the command asks you to cut scope, record a no-go, or re-bet (6.4).</p></li>
+  <li><p>Mark already implemented tasks <code>[x]</code> so their phases are not re-done.</p></li>
+  <li><p>With two projects, copy the changed documents to the client and extend its plan too.</p></li>
+  <li><p>Run <code>/prepare</code>: it re-checks the extended plan's headings and dry-runs it.</p></li>
+</ol>
+<ol class="passos" style="counter-reset: passo 6">
+  <li><p>Run the next phase: ralph re-splits the plan and keeps its progress.</p></li>
+</ol>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> Four gaps took this path during the build, adding API phases 11–14 and web phases 9–10. The new stories first failed the self-check because they said <strong>As an</strong> instead of <strong>As a</strong>.</p></li>
+</ul>
+<h3 id="a-contract-gap-between-projects">7.3 A contract gap between projects</h3>
+<p>When a client phase finds that the server doesn't return some data, don't let the client compute it and don't edit the server from the client project. Add the criterion to the server's stories, build it as a server phase, re-export the contract, then re-run the client phase.</p>
+<p>From 0.3.7 the agent reports such a gap itself, as a <code>RALPH-DISCOVERED:</code> line in its final reply, and ralph stops for your decision — no-go or planned — instead of recording a partial phase as done.</p>
+<ul class="pontos callout">
+  <li><p><strong>Rule:</strong> When one screen lacks data, audit every remaining client task against the contract at once. One audit replaces several stop-and-ask cycles.</p></li>
+  <li><p><strong>College Harness example:</strong> One partial client phase led to an audit that found six gaps at once; all six became a single server phase.</p></li>
+</ul>
+<h2 id="running-ralph-safely">8. Running ralph safely</h2>
+<h3 id="account-usage-limits">Account usage limits</h3>
+<p>A build consumes hours of agent time, so it will meet your account's limits. When the engine reports a limit, ralph.py waits for the reset and re-runs the same attempt without using a retry. You can tune or disable that (<a href="#tabela-19">Table 19</a>):</p>
+<div class="tabela-bloco" id="tabela-19">
+  <p class="legenda"><b>Table 19 ·</b> Settings for the usage-limit wait</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 40%">Setting</th><th style="width: 14%">Default</th><th>Effect</th></tr></thead>
+    <tbody>
+      <tr><td><code>RALPH_MAX_LIMIT_WAITS</code></td><td>20</td><td>How many waits per phase before giving up</td></tr>
+      <tr><td><code>RALPH_LIMIT_WAIT_DEFAULT</code></td><td>1800 s</td><td>Wait when the message gives no reset time</td></tr>
+      <tr><td><code>RALPH_LIMIT_BUFFER</code></td><td>60 s</td><td>Added after the reset time</td></tr>
+      <tr><td><code>--no-limit-wait</code> / <code>RALPH_NO_LIMIT_WAIT=1</code></td><td>off</td><td>Stop at once; the phase stays pending</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>A weekly limit can mean waiting days: the machine must stay awake the whole time. Use <code>--no-limit-wait</code> and re-run when the budget is back.</p>
+<p>Waiting for a limit costs no appetite: the time ledger counts only the engine's own time, never the time ralph spends sleeping until a reset.</p>
+<h3 id="interrupted-phases">Interrupted phases</h3>
+<p>A limit or a closed session can cut a phase off in the middle. It leaves half-written code, often a red suite, and no marker. Before re-running, compare the project with the last backup (or <code>git status</code>). The next run usually completes the work — but read its report knowing that "already in place" and "pre-existing" may describe the interrupted run.</p>
+<h3 id="working-with-git">Working with git</h3>
+<ul class="pontos">
+  <li><strong>Start from a clean working tree, on a feature branch.</strong> After each phase that passes, <code>ralph.py</code> commits it as <code>feat: &lt;phase title&gt;</code>. Since 0.11.1 the commit holds only the files the phase changed: files you had already changed or left untracked before it started — a saved log, your notes — stay out and are listed under Left out of the commit. A file you had edited that the phase edits too goes in whole.</li>
+  <li><strong>Keep the environment out:</strong> <code>.venv/</code>, <code>node_modules/</code> and build output belong in <code>.gitignore</code>. ralph's own <code>.phases/</code> doesn't: since 0.7.1, <code>ralph.py</code> registers <code>/.phases/</code> in <code>.git/info/exclude</code>, a local file git reads but never commits.</li>
+  <li><strong>An earlier run may have committed that folder already.</strong> An exclude cannot untrack files, so ralph warns; untrack it once with <code>git rm -r --cached .phases</code> (the files stay on disk).</li>
+  <li><strong>Undo a phase</strong> with <code>git revert</code> of its commit. A phase that changed nothing gets no commit (0.6.5+).</li>
+</ul>
+<h3 id="working-without-git">Working without git</h3>
+<ul class="pontos">
+  <li>Always pass <code>--no-git</code>, and zip the project before every phase — it is your only undo.</li>
+  <li>Keep ralph's output per phase in the run-log folder; <code>.phases/logs/</code> is overwritten by re-runs.</li>
+  <li>Name backups by phase (<code>before-phase-07</code>) so an unexplained change can be dated.</li>
+</ul>
+<ul class="pontos callout">
+  <li><p><strong>Safety:</strong> Implementation sessions run with <code>--dangerously-skip-permissions</code>: the agent edits files and runs commands without asking. Run ralph only in folders you trust. <code>--scope-check deny</code> (0.13.0) blocks their edits of protected files such as <code>.env</code>, but not shell commands.</p></li>
+</ul>
+<h3 id="secrets-and-side-effects">Secrets and side effects</h3>
+<p>Before the first run, <code>/prepare --check</code> reports which <code>.env</code> files exist and whether the code loads them automatically (check C9), and where the code writes to databases and services (C10). Keep those files out of the folder ralph runs in — a git worktree on a feature branch is the simplest way — and out of every folder above it, since some code searches parent folders for a <code>.env</code> (C9 reports that too). Let the environment block tell every phase to mock what C10 found.</p>
+<h2 id="stage-4-integrate-and-verify">9. Stage 4 — Integrate and verify</h2>
+<p>Each project's gates test that project alone: server tests call the app in-process, and client tests mock the network. Nothing checks that the pieces work together until you run them together.</p>
+<p>From 0.4.0 the plan's last phase, <strong>System verification</strong>, automates most of this stage: it starts the whole stack and runs scripted journeys per persona across all parts, runs the load test and the restore drill when those layers are <code>in</code>, and reviews all twelve layers against the code. The browser walk below stays yours — it is the one check an agent session cannot do for you.</p>
+<ol class="passos">
+  <li><p>Create a fresh database, apply migrations, create the first administrator, and load demo data.</p></li>
+  <li><p>Start the server and the client with their real configuration (URLs, origins, environment files).</p></li>
+  <li><p>In a browser, sign in as each role and walk one main flow per role.</p></li>
+  <li><p>Watch for what only integration shows: CORS, base URLs, auth headers, environment variables, time zones.</p></li>
+</ol>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> Over 400 green tests missed that the API had no CORS configuration: the browser would have blocked every call from the web client. The fix was a few lines and two tests, confirmed in a browser.</p></li>
+  <li><p><strong>Rule:</strong> Add an end-to-end smoke test in a browser as the last step of every build.</p></li>
+</ul>
+<h2 id="stage-5-document-with-ai-context">10. Stage 5 — Document with /ai-context</h2>
+<p><code>/ai-context</code> documents the code as it now exists. It reads code, manifests and configs — never <code>.spec/</code> — and writes 10 files per project (<a href="#tabela-20">Table 20</a>):</p>
+<div class="tabela-bloco" id="tabela-20">
+  <p class="legenda"><b>Table 20 ·</b> The files /ai-context writes and what they contain</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 27%">File</th><th>Content</th></tr></thead>
+    <tbody>
+      <tr><td><code>AGENTS.md</code></td><td>Commands; conventions; behavioral rules with "Never in this repository"; setup; references; docs index</td></tr>
+      <tr><td><code>CLAUDE.md</code></td><td>A short redirect to <code>AGENTS.md</code></td></tr>
+      <tr><td><code>docs/agents/*.md</code> (8)</td><td>Overview, architecture, tech stack, coding guidelines, domain rules, API contracts, data model, dependencies</td></tr>
+    </tbody>
+  </table>
+</div>
+<ul class="pontos">
+  <li><strong>Run it after the last phase.</strong> It replaces your hand-written <code>CLAUDE.md</code> with a redirect and drops its pointer to <code>.spec/</code>; mid-build, later phases would lose that pointer.</li>
+  <li><strong>Use</strong> <code>--adopt</code> when <code>CLAUDE.md</code> / <code>AGENTS.md</code> are hand-written: their rules are folded into the new <code>AGENTS.md</code> instead of the files being skipped.</li>
+  <li>The <code>&lt;bc-harness-env&gt;</code> block written by <code>/prepare</code> survives: <code>/ai-context</code> re-appends such blocks verbatim. After <code>--adopt</code>, re-run <code>/prepare</code> — it moves the block into the new <code>AGENTS.md</code>.</li>
+  <li>On an existing codebase, run <code>/ai-context</code> first, before <code>/prepare</code> and <code>/plan</code> (section 5.6).</li>
+  <li><strong>It needs a git repository.</strong> Without git, the command stops at its first check.</li>
+  <li><strong>Verify facts</strong> before committing: every command, name and example must exist in the code.</li>
+</ul>
+<ul class="pontos callout">
+  <li><p><strong>College Harness example:</strong> Writing the API's "consumers" section is what revealed the missing CORS setup — documenting the code is also a review.</p></li>
+</ul>
+<h2 id="stage-6-evolve-with-plan">11. Stage 6 — Evolve with /plan</h2>
+<p>Don't extend the <code>/init</code> chain for a new feature. Use <code>/plan "&lt;feature description&gt;"</code>: it writes a formal SPEC (with clarifications), a PLAN and a <code>PHASES.md</code> under <code>.spec/features/&lt;slug&gt;/</code>, and never writes application code. The phases use the same <code>## Phase N:</code> format, so ralph runs them the same way:</p>
+<pre class="codigo">/plan "Students can request a transcript PDF by email"
+/prepare
+python &lt;harness&gt;/scripts/ralph.py --no-git --step --input .spec/features/&lt;slug&gt;/PHASES.md</pre>
+<p><code>/prepare</code> in between validates the new <code>PHASES.md</code> and dry-runs it. Stages 3 to 5 apply unchanged: review every phase, route gaps upstream, verify end to end, then refresh the documentation with <code>/ai-context</code>.</p>
+<p>From 0.3.7 /plan also asks for the feature's <strong>appetite</strong>: the default for its complexity tier (light 1 phase / 30 min, standard 4 / 120, complete 8 / 300), a custom value, or none. A decomposition that needs more phases than the budget is never written: the planner returns the count and up to three tasks you could cut, and you hammer the scope, split the feature, or re-bet with a reason. A re-plan keeps your earlier decisions — the appetite, re-bets, no-gos and cut tasks.</p>
+<h2 id="troubleshooting">12. Troubleshooting</h2>
+<p><a href="#tabela-21">Table 21</a> lists the usual symptoms:</p>
+<div class="tabela-bloco" id="tabela-21">
+  <p class="legenda"><b>Table 21 ·</b> Troubleshooting: symptom, likely cause and what to do</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 32%">Symptom</th><th style="width: 31%">Likely cause</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>ralph fails 3 attempts in seconds</td><td>Account limit (engine refuses at once)</td><td>Wait for the reset, or use <code>--no-limit-wait</code> and re-run later</td></tr>
+      <tr><td>Phase COMPLETE but "NO FILE CHANGES"</td><td>The agent asked a question</td><td>Read the log; answer in the spec or <code>CLAUDE.md</code>; re-run</td></tr>
+      <tr><td>Phase complete but features missing</td><td>Partial phase; contract gap</td><td>Un-mark it in <code>.phases/.progress</code>; route the gap</td></tr>
+      <tr><td>Code you didn't expect before a phase ran</td><td>An earlier run was interrupted</td><td>Diff against the backup; let the next run finish it</td></tr>
+      <tr><td>Test runner can't run on Windows</td><td>Subagent has only the Bash tool</td><td>Re-run <code>/prepare</code>: its test-runner has PowerShell on Windows</td></tr>
+      <tr><td>Imports vanish after edits</td><td>Hook auto-fix removes unused imports</td><td>Re-run <code>/prepare</code> (its hook keeps F401 unfixable); fix pre-commit too (check C8)</td></tr>
+      <tr><td>Client build breaks on type errors in tooling</td><td>Two versions of a build tool installed</td><td>Align versions (e.g. vitest 3 with vite 6); one copy in the tree</td></tr>
+      <tr><td>Plan self-check fails after adding a story</td><td>Persona line not exactly "As a"</td><td>Reword the story</td></tr>
+      <tr><td>A phase disappears from the run</td><td>Malformed <code>## Phase</code> heading, or another <code>##</code> inside a phase</td><td>Fix the heading format</td></tr>
+      <tr><td>Everything works in tests, nothing in the browser</td><td>Integration: CORS, URLs, env</td><td>Stage 4 checks</td></tr>
+      <tr><td>Gate 2 red before phase 1 writes anything</td><td>pytest collects files that aren't tests, e.g. <code>scripts/test_*.py</code></td><td><code>/prepare</code> &gt; Test scope (<code>testpaths</code>)</td></tr>
+      <tr><td>Every phase fails "lint clean" on code it never touched</td><td>Lint findings that predate the build; an environment block written before 0.3.4</td><td>Re-run <code>/prepare</code>: the definition of done lints only the files a phase touched</td></tr>
+      <tr><td>A one-line edit reformats the whole file</td><td>Formatter drift (check C7)</td><td>One formatting-only commit before the build, or list the file in the formatter's exclude list</td></tr>
+      <tr><td><code>/prepare</code> says NOT READY</td><td>A blocker is open</td><td>Read the report: approve its group or do the manual fix, then re-run</td></tr>
+      <tr><td>The hook does nothing</td><td>No <code>.venv</code>; the file is outside the source and test folders or in the formatter's exclude list; on Windows, a hook written before 0.3.6</td><td>Create the environment with <code>/prepare</code>; the scope is in the hook's header; update the plugin and re-run <code>/prepare</code> to rewrite the hook</td></tr>
+      <tr><td>ralph stops with exit code 3</td><td>The appetite is exceeded, or a session reported discovered work</td><td>Read the APPETITE or DISCOVERED WORK report; decide (6.4); re-run</td></tr>
+      <tr><td>ralph stops on the same discovered item every run</td><td>It is still [open] in .phases/discovered.md</td><td>Mark it [planned] once it is in the plan, or [no-go]</td></tr>
+      <tr><td>Init self-check: “layer not covered by a story/task”</td><td>An in layer has no <strong>Layers:</strong> line</td><td>Add the story or task — or move the layer to deferred in the description</td></tr>
+      <tr><td>Init self-check: “unquantified: L08”</td><td>Rate limiting, scale or recovery is in without a number</td><td>State the limit, the latency at the peak, or the recovery objective</td></tr>
+      <tr><td>Init self-check fails on an older document</td><td>No appetite line (0.3.7) or no Operational Profile (0.4.0)</td><td>Re-run the command: it asks only about the new section</td></tr>
+    </tbody>
+  </table>
+</div>
+<h2 id="checklist-of-your-interventions">13. Checklist of your interventions</h2>
+<p><a href="#tabela-22">Table 22</a> lists every intervention:</p>
+<div class="tabela-bloco" id="tabela-22">
+  <p class="legenda"><b>Table 22 ·</b> Your interventions, stage by stage, and when each is done</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 17%">Stage</th><th style="width: 52%">You</th><th>Done when</th></tr></thead>
+    <tbody>
+      <tr><td>Before</td><td>Decide layout, order, design source, MVP cut, git, stack</td><td>Decisions written down</td></tr>
+      <tr><td>Before</td><td>Choose the deployment tier; set an appetite, or none</td><td>Recorded in the description and the plan</td></tr>
+      <tr><td>Before</td><td>Open a Claude Desktop session on the project, beside the CLI</td><td>One session for the whole change</td></tr>
+      <tr><td>1 Specify</td><td>Answer every interview; resolve open questions by re-running</td><td><code>/init</code>: chain complete and fresh</td></tr>
+      <tr><td>1 Specify</td><td>Check that every screen's reads have stories</td><td>No screen without its data</td></tr>
+      <tr><td>1 Specify</td><td>Decide every production layer</td><td>12 layers decided; every in layer reaches a story and a task</td></tr>
+      <tr><td>2 Prepare</td><td>Write <code>CLAUDE.md</code>; run <code>/prepare --check</code>, then <code>/prepare</code>; do its manual actions</td><td>Verdict READY; dry run extracts all phases</td></tr>
+      <tr><td>2 Prepare</td><td>Export the server contract to the client</td><td><code>docs/openapi.json</code> present</td></tr>
+      <tr><td>3 Build</td><td>Back up; run one phase; review with 6.2; record</td><td>Every phase reviewed</td></tr>
+      <tr><td>3 Build</td><td>Fix code bugs with a test and a <code>CLAUDE.md</code> rule</td><td>Suite green, rule written</td></tr>
+      <tr><td>3 Build</td><td>Route spec and contract gaps upstream</td><td>New phase appended; plans pass checks</td></tr>
+      <tr><td>3 Build</td><td>Decide at every appetite or discovered-work stop</td><td>Each decision written: cut, no-go, or re-bet with its reason</td></tr>
+      <tr><td>4 Integrate</td><td>Run all parts together; browser smoke per role</td><td>Every role completes one flow</td></tr>
+      <tr><td>5 Document</td><td><code>/ai-context --adopt</code>; verify facts; commit</td><td>Checks green; facts verified</td></tr>
+      <tr><td>6 Evolve</td><td><code>/plan</code> for each new feature; repeat stages 3–5</td><td>Feature reviewed and verified</td></tr>
+    </tbody>
+  </table>
+</div>
+<h2 id="appendix-a-commands-and-files">Appendix A — Commands and files</h2>
+<h4 id="commands">Commands</h4>
+<p><a href="#tabela-23">Table 23</a> lists the commands:</p>
+<div class="tabela-bloco" id="tabela-23">
+  <p class="legenda"><b>Table 23 ·</b> The harness commands and what each writes</p>
+  <table class="tabela">
+    <thead><tr><th style="width: 40%">Command</th><th>Writes</th></tr></thead>
+    <tbody>
+      <tr><td><code>/init</code></td><td>Nothing itself: shows the chain status and runs the next command</td></tr>
+      <tr><td><code>/init:project-description "&lt;idea&gt;"</code></td><td><code>.spec/init/project-description.md</code></td></tr>
+      <tr><td><code>/init:user-stories</code></td><td><code>.spec/init/user-stories.md</code></td></tr>
+      <tr><td><code>/init:database-schema</code></td><td><code>.spec/init/database-schema.md</code></td></tr>
+      <tr><td><code>/init:project-phases ["&lt;focus&gt;"]</code></td><td><code>.spec/init/project-phases.md</code></td></tr>
+      <tr><td><code>python scripts/ralph.py [options]</code></td><td>Code; .phases/ (split phases, prompts, logs, .progress, appetite.json, discovered.md, .failed)</td></tr>
+      <tr><td><code>/ai-context [--adopt]</code></td><td><code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/*.md</code></td></tr>
+      <tr><td><code>/prepare [--check] [--plan &lt;file&gt;]</code></td><td><code>.claude/</code> test-runner, hook and settings entry; the <code>&lt;bc-harness-env&gt;</code> block; <code>testpaths</code>; <code>.venv</code></td></tr>
+      <tr><td><code>/plan "&lt;feature&gt;"</code></td><td>.spec/features/&lt;slug&gt;/ SPEC, PLAN, PHASES — PHASES.md carries the appetite line</td></tr>
+    </tbody>
+  </table>
+</div>
+<h4 id="files-a-finished-project-contains">Files a finished project contains</h4>
+<pre class="codigo">my-app-api/
+  .spec/init/          description, stories, schema, phase plan (all tasks [x])
+  .phases/             phases, prompts, logs, .progress, appetite.json, discovered.md, .failed
+  .claude/             test-runner subagent, post-edit hook (written by /prepare)
+  AGENTS.md CLAUDE.md  conventions + &lt;bc-harness-env&gt; block
+  .venv/               the project environment (created by /prepare)
+  docs/agents/         8 documents about the code
+  &lt;code and tests&gt;
+my-app-web/            the same, plus docs/openapi.json (the server contract)</pre>
+<p>See the companion tutorial, Building an Academic System with the bc-harness, for the complete record of the College Harness build: every interview, every phase, every problem and its fix.</p>
+</article>
+<script src="documento.js"></script>
+</body>
+</html>

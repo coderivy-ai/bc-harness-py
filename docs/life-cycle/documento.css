@@ -1,0 +1,158 @@
+/*
+ * Documento técnico Coder Ivy, A4 retrato
+ * Medido no PDF de "Vincular os produtos ao grupo Embalagem na Wake" (dezembro de 2026).
+ *
+ * Página: 794 x 1123 px (A4 a 96 px por polegada; 1 px = 0,75 pt no PDF).
+ * Margens laterais de 53 px; área de conteúdo de 688 px.
+ * As páginas, o cabeçalho e o rodapé são montados pelo documento.js: o HTML traz só o <article class="documento">.
+ * Fontes: Red Hat Display (títulos), Red Hat Text (texto), Red Hat Mono (código) e Outfit (nome do produto
+ * no cabeçalho), em assets/fonts. Licença OFL em assets/fonts/OFL.txt (Red Hat) e OFL-Outfit.txt (Outfit).
+ */
+@font-face { font-family: 'Red Hat Display'; src: url('assets/fonts/RedHatDisplay-Variable.ttf') format('truetype'); font-weight: 300 900; }
+@font-face { font-family: 'Red Hat Text';    src: url('assets/fonts/RedHatText-Variable.ttf') format('truetype');    font-weight: 300 700; }
+@font-face { font-family: 'Red Hat Mono';    src: url('assets/fonts/RedHatMono-Variable.ttf') format('truetype');    font-weight: 300 700; }
+@font-face { font-family: 'Outfit';          src: url('assets/fonts/Outfit-Bold.ttf') format('truetype');            font-weight: 700; }
+
+:root {
+  --navy: #0B1F5C;        /* títulos, negrito, nome do produto em fundo azul */
+  --blue: #1D55C4;        /* categoria, barras, links, código destacado */
+  --text: #3A4150;        /* texto corrido */
+  --caption: #5F6670;     /* legendas de figura e tabela */
+  --muted: #8A9099;       /* rodapé */
+  --line: #D9DDE3;        /* fios do cabeçalho e do rodapé, bordas de tabela */
+  --soft: #EEF2F8;        /* chips, bloco de código, cabeçalho de tabela */
+  --soft-blue: #E8EEF9;   /* caixa de destaque, código no meio do texto */
+
+  --margem: 53px;         /* margem esquerda e direita */
+  --largura: 688px;       /* área de conteúdo */
+  --raio: 10px;           /* chips, bloco de código, caixa de destaque, figuras, tabela */
+}
+
+/* ---------- Página ---------- */
+@page { size: A4; margin: 0; }
+html, body { margin: 0; padding: 0; }
+body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@media screen {
+  body { background: #7D838E; padding: 32px 0; }
+  .pagina { margin: 0 auto 32px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); }
+  .pagina.estouro { outline: 4px solid #E5484D; }   /* conteúdo passou do limite: o documento.js marca */
+}
+.quebra { display: none; }                          /* <div class="quebra"></div>: começa uma página nova */
+.pagina {
+  position: relative;
+  width: 794px;
+  height: 1123px;
+  overflow: hidden;
+  background: #FFFFFF;
+  font-family: 'Red Hat Text', Arial, sans-serif;
+  color: var(--text);
+  break-after: page;
+}
+.pagina:last-child { break-after: auto; }
+.pagina * { box-sizing: border-box; }
+
+/* ---------- Cabeçalho: logo à esquerda, nome do produto à direita, fio embaixo ---------- */
+.cabecalho .logo { position: absolute; left: var(--margem); top: 38px; height: 24px; width: auto; }
+.cabecalho .produto {
+  position: absolute;
+  right: calc(var(--margem) + 0.9px);       /* termina na margem, como no PDF aprovado */
+  top: 41.52px;                             /* linha de base em 56,7 px, a mesma do "Coder Ivy" do logo */
+  font: 700 18px/1 'Outfit', sans-serif;    /* 3/4 da altura do logo */
+  letter-spacing: -0.9px;                   /* -0,05 em */
+  font-kerning: none;
+  color: #000000;
+  white-space: nowrap;
+}
+.cabecalho::after { content: ""; position: absolute; left: var(--margem); top: 74px; width: var(--largura); height: 2px; background: var(--line); }
+
+/* ---------- Rodapé: data à esquerda, página à direita, fio em cima ---------- */
+.rodape {
+  position: absolute;
+  left: var(--margem);
+  top: 1071px;
+  width: var(--largura);
+  border-top: 1px solid var(--line);
+  padding-top: 9.2px;                       /* linha de base em 1089 px */
+  display: flex;
+  justify-content: space-between;
+  font: 400 10px/1 'Red Hat Text', Arial, sans-serif;
+  color: var(--muted);
+}
+
+/* ---------- Área de conteúdo ---------- */
+.conteudo { position: absolute; left: var(--margem); top: 87.44px; width: var(--largura); }
+.pagina.continua .conteudo { top: 98px; }  /* páginas 2 em diante: sem categoria nem título */
+.conteudo > *, .conteudo :where(p, ul, ol, figure, pre) { margin: 0; }   /* sem margens do navegador, nem dentro de listas e caixas */
+.conteudo > * + * { margin-top: 8px; }     /* espaço padrão entre blocos */
+.conteudo > p + * { margin-top: 7.5px; }     /* bloco logo depois de um parágrafo */
+
+/* Categoria do documento (ANÁLISE TÉCNICA, ANÁLISE DE INCIDENTE...) e título */
+.conteudo .categoria { font: 700 10.5px/14px 'Red Hat Display', Arial, sans-serif; letter-spacing: 1px; text-transform: uppercase; color: var(--blue); }
+.titulo { font: 700 19.333px/24px 'Red Hat Display', Arial, sans-serif; letter-spacing: -0.308px; color: var(--navy); }
+.conteudo > .titulo { margin-top: 4.23px; }
+.conteudo > .titulo + p { margin-top: 13px; }
+
+/* Texto */
+.conteudo p, .conteudo li { font: 400 12.7px/19.5px 'Red Hat Text', Arial, sans-serif; color: var(--text); }
+.conteudo strong, .conteudo b { font-weight: 700; color: var(--navy); }
+.conteudo a { color: var(--blue); font-weight: 500; text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: rgba(29, 85, 196, 0.35); text-underline-offset: 2.5px; }
+
+/* Seção: barra azul à esquerda do título */
+.conteudo h2 { position: relative; padding-left: 12px; font: 700 15.5px/20px 'Red Hat Display', Arial, sans-serif; color: var(--navy); }
+.conteudo h2::before { content: ""; position: absolute; left: 0; top: 2px; width: 4px; height: 15px; border-radius: 2px; background: var(--blue); }
+.conteudo > * + h2 { margin-top: 20px; }
+.conteudo > h2 + * { margin-top: 7px; }
+.conteudo > h2 + .passos { margin-top: 10px; }
+.pagina.continua .conteudo > h2:first-child { margin-top: 0; }
+
+/* Chips: nomes curtos lado a lado (produtos, telas, campos) */
+.chips { display: flex; flex-wrap: wrap; gap: 10px; }
+.chips span { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: var(--raio); background: var(--soft); font: 500 11.8px/1 'Red Hat Text', Arial, sans-serif; color: var(--navy); }
+
+/* Bloco de código: uma ou poucas linhas, copiável */
+.codigo { padding: 7.2px 14px 6.8px; border-radius: var(--raio); background: var(--soft); font: 400 11.4px/19px 'Red Hat Mono', monospace; color: var(--navy); white-space: pre-wrap; }
+.codigo .a { color: var(--blue); }                                     /* nome de atributo */
+.codigo mark { background: #FFFFFF; color: inherit; border-radius: 4px; padding: 0 3.6px; margin: 0 0.4px; font-weight: 700; }
+code { padding: 1px 5px; border-radius: 4px; background: var(--soft-blue); font: 500 11.6px/1 'Red Hat Mono', monospace; color: var(--blue); }
+
+/* Lista de pontos com barra azul à esquerda */
+.pontos { display: flex; flex-direction: column; gap: 7px; padding: 0; list-style: none; }
+.pontos li { border-left: 3px solid var(--blue); padding: 1.3px 0 1.2px 12px; }
+
+/* Caixa de destaque: a conclusão ou o recado principal */
+.destaque { padding: 8px 14px 8.5px; border-radius: var(--raio); background: var(--soft-blue); }
+.conteudo .destaque p { color: var(--navy); }
+
+/* Passos numerados: círculo azul-claro discreto, número em azul, centrado na primeira linha do texto */
+.passos { display: flex; flex-direction: column; gap: 10px; padding: 0; list-style: none; counter-reset: passo; }
+.passos li { position: relative; padding-left: 32px; }
+.passos li::before {
+  counter-increment: passo; content: counter(passo);
+  position: absolute; left: 0; top: -0.25px; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--soft-blue);
+  font: 700 11px/20px 'Red Hat Display', Arial, sans-serif; color: var(--blue); text-align: center;
+}
+
+/* Figuras: imagem de referência com legenda embaixo (1 ou 2 linhas: o que é e o que mostra) */
+.figura img { display: block; width: 100%; height: auto; border-radius: var(--raio); }
+.figura img.borda { box-shadow: 0 0 0 1px var(--line); }
+.conteudo > * + .figura { margin-top: 14px; }
+.conteudo > .figura + * { margin-top: 14px; }
+.conteudo .legenda { margin-top: 8px; font: 400 11px/16px 'Red Hat Text', Arial, sans-serif; color: var(--caption); }
+.legenda b { font-weight: 700; color: var(--navy); }
+
+/* Tabela: legenda em cima */
+.conteudo .tabela-bloco .legenda { margin: 0 0 8px; }
+.conteudo > * + .tabela-bloco { margin-top: 14px; }
+.tabela { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: var(--raio); overflow: hidden; }
+.tabela th, .tabela td { padding: 8px 12px; text-align: left; vertical-align: top; font: 400 11.8px/17px 'Red Hat Text', Arial, sans-serif; color: var(--text); }
+.tabela th { background: var(--soft); font-weight: 700; color: var(--navy); }
+.tabela td { border-top: 1px solid var(--line); }
+.tabela th + th, .tabela td + td { border-left: 1px solid var(--line); }
+.tabela td:first-child { font-weight: 500; color: var(--navy); }
+.tabela code { font-size: 11px; }
+
+/* Links e referências: título do link e endereço por extenso, para quem lê impresso */
+.links { display: flex; flex-direction: column; gap: 10px; padding: 0; list-style: none; }
+.links li { padding-left: 12px; border-left: 3px solid var(--line); }
+.links .url { display: block; margin-top: 1px; font: 400 10.5px/15px 'Red Hat Mono', monospace; color: var(--muted); word-break: break-all; }
