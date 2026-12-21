@@ -30,7 +30,7 @@
   /* Gates: four compact cards under the figure */
   .gates-fig { display: flex; justify-content: center; }
   .gates-fig img { height: 440px; width: auto; }
-  .cards.four.gates .card { min-height: 0; padding: 28px 32px; gap: 8px; }
+  .cards.four.gates .card { min-height: 0; padding: 24px 24px; gap: 8px; }
   .cards.four.gates .card .num { margin-bottom: 0; }
 
   /* Run / review / decide beside the checklist */
@@ -57,7 +57,7 @@
     <p class="eyebrow">Hands-on workshop · bc-harness-py</p>
     <h1 class="cover-title">bc-harness<br>Workshop</h1>
     <p class="lead">Bring an idea. Pick a track. Build it phase by phase.</p>
-    <p class="note">bc-harness plugin 0.14.0 · handout: bc-harness-Workshop-Guide.docx</p>
+    <p class="note">bc-harness plugin 0.15.0 · handout: bc-harness-Workshop-Guide.docx</p>
   </div>
 </section>
 
@@ -193,16 +193,17 @@
 
 <!-- 11 · original slide 10 -->
 <section class="slide">
-  <!-- notes: A red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts. G3 is new in 0.7: a second session reads the code and rules on every task. With --verify auto it runs whenever G0 to G2 are not enough on their own. -->
+  <!-- notes: A red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts. G3 is new in 0.7: a second session reads the code and rules on every task. With --verify auto it runs whenever G0 to G2 are not enough on their own. G4 is new in 0.15: a reviewer session reads the phase's diff and reports problems by severity. By default it only reports them (--review warn); --review fix gives the critical and important ones one fix cycle. The figure above still shows G0 to G3. -->
   <p class="eyebrow">Chapter 1 · The gates</p>
-  <h2 class="title">ralph checks every phase with four gates</h2>
+  <h2 class="title">ralph checks every phase with five gates</h2>
   <div class="content">
     <div class="gates-fig"><img class="photo" src="fig/brand-gates.png" alt="How ralph validates each phase"></div>
     <div class="cards four gates">
       <div class="card"><span class="num">G0</span><p>Did the session really finish?</p></div>
       <div class="card"><span class="num">G1</span><p>Did it write anything? (a signal only)</p></div>
-      <div class="card"><span class="num">G2</span><p>Does the test suite pass — run by ralph itself?</p></div>
-      <div class="card"><span class="num">G3</span><p>Is each task really in the code? (independent verifier)</p></div>
+      <div class="card"><span class="num">G2</span><p>Does the suite pass, run by ralph itself?</p></div>
+      <div class="card"><span class="num">G3</span><p>Is each task in the code? (a verifier)</p></div>
+      <div class="card"><span class="num">G4</span><p>Is the change well made? (a reviewer)</p></div>
     </div>
   </div>
   <div class="footer"><span>bc-harness-py workshop</span><span>11</span></div>
@@ -419,7 +420,7 @@
 
 <!-- 25 · original slide 24 -->
 <section class="slide">
-  <!-- notes: Review takes about five minutes for a small phase. Read the agent's summary as a lead, not as a result. Since 0.14.0 the agent writes a RALPH-RULING line for every decision the plan left open (what, why, what it costs if wrong); the final report lists them and .phases/rulings.md keeps them all. They never fail a phase: check them here. -->
+  <!-- notes: Review takes about five minutes for a small phase. Read the agent's summary as a lead, not as a result. Since 0.14.0 the agent writes a RALPH-RULING line for every decision the plan left open (what, why, what it costs if wrong); the final report lists them and .phases/rulings.md keeps them all. They never fail a phase: check them here. Since 0.15.0 the final report also lists the review findings of gate 4 (.phases/reviews.md keeps them); a reviewer can be wrong, so check each against the code. -->
   <p class="eyebrow">Chapter 5 · The routine</p>
   <h2 class="title">Run, review, decide — every phase</h2>
   <div class="content split">
@@ -437,7 +438,7 @@
       <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Are the rules right?</b> Read each business rule; try an input no test tried</p></div>
       <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Does the report match reality?</b> Check the numbers the agent gives</p></div>
       <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Do the plan's tests exist?</b> ralph checks the names (gate 2b, since 0.9.0)</p></div>
-      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>Did it decide for you?</b> Read the agent's rulings in the final report (0.14.0)</p></div>
+      <div class="check"><span class="icon"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#1D55C4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><p><b>What did it decide, and the review find?</b> Rulings and review findings are in the final report</p></div>
     </div>
   </div>
   <div class="footer"><span>bc-harness-py workshop</span><span>25</span></div>
@@ -445,7 +446,7 @@
 
 <!-- 26 · original slide 25 -->
 <section class="slide">
-  <!-- notes: Most stops are ralph asking you something, not a crash. Logs are in .phases/logs/<phase>.log, and the verifier's in .phases/logs/<phase>.verify-<n>.log. Not a stop: gate 2 PASSED, red only on tests that already failed before the run (the baseline, since 0.11.0); fix those in a change of their own. At APPETITE, a re-bet takes a new limit and the run goes on; it also works for the cost cap. On branch main (exit code 1): since 0.14.0 ralph refuses main and master; switch to a feature branch, or pass --allow-main. -->
+  <!-- notes: Most stops are ralph asking you something, not a crash. Logs are in .phases/logs/<phase>.log, and the verifier's in .phases/logs/<phase>.verify-<n>.log. Not a stop: gate 2 PASSED, red only on tests that already failed before the run (the baseline, since 0.11.0); fix those in a change of their own. At APPETITE, a re-bet takes a new limit and the run goes on; it also works for the cost cap. On branch main (exit code 1): since 0.14.0 ralph refuses main and master; switch to a feature branch, or pass --allow-main. gate 4: NEEDS-FIXES (0.15.0) is not a stop with the default --review warn: the phase is accepted and the findings are reported. -->
   <p class="eyebrow">Chapter 5 · When ralph stops</p>
   <h2 class="title">When ralph stops</h2>
   <div class="content">
@@ -458,6 +459,7 @@
       <tr><td><span class="link">DISCOVERED WORK (exit code 3)</span></td><td>Mark each item no-go or planned — or [c]hoose a proposed solution</td></tr>
       <tr><td><span class="link">usage limit reached</span></td><td>ralph waits for the reset; <span class="link">--no-limit-wait</span> stops instead</td></tr>
       <tr><td><span class="link">pytest is not installed</span></td><td>Re-run /prepare and approve Create environment</td></tr>
+      <tr><td><span class="link">gate 4: NEEDS-FIXES</span></td><td>Not a stop with <span class="link">--review warn</span>: fix the real findings, or use <span class="link">--review fix</span></td></tr>
       <tr><td><span class="link">on branch main (exit 1)</span></td><td><span class="link">git switch -c &lt;feature-name&gt;</span> and run again, or pass <span class="link">--allow-main</span></td></tr>
     </table>
   </div>
@@ -500,7 +502,7 @@
 
 <!-- 29 · original slide 27, part 2 of 2 -->
 <section class="slide">
-  <!-- notes: Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. --fix-model (0.14.0) runs only a phase's last attempt on another model, e.g. --model sonnet --fix-model opus; every fix cycle is also told what the earlier attempts tried. -->
+  <!-- notes: Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. --fix-model (0.14.0) runs only a phase's last attempt on another model, e.g. --model sonnet --fix-model opus; every fix cycle is also told what the earlier attempts tried. --review fix (0.15.0) sends gate 4's critical and important findings to one fix cycle; --final-review reviews the whole branch after the last phase. -->
   <p class="eyebrow">Chapter 5 · Cheat sheet · 2 of 2</p>
   <h2 class="title">Cheat sheet: ralph options</h2>
   <div class="content">
@@ -519,6 +521,7 @@
         <tr><td><span class="link">--engine-timeout MIN</span></td><td>Stop a stuck session (120)</td></tr>
         <tr><td><span class="link">--appetite-cost CAP</span></td><td>Cap the cost: $5, or tokens (20M)</td></tr>
         <tr><td><span class="link">--fix-model opus</span></td><td>Last attempt on another model</td></tr>
+        <tr><td><span class="link">--review fix</span></td><td>Review findings get a fix cycle</td></tr>
         <tr><td><span class="link">--scope-check deny</span></td><td>Block edits of protected files</td></tr>
       </table>
     </div>

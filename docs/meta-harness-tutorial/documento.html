@@ -59,7 +59,7 @@
 <p><strong>New in this revision:</strong> a second window. Section Two windows in chapter 3 describes keeping a Claude Desktop session open beside the CLI for the whole change: it drafts the description you give <code>/init</code> or <code>/plan</code>, checks the log after every ralph step, and helps you decide at a stop, while ralph's own sessions start fresh every phase (chapter 3, 6.1).</p>
 <p><strong>New in 0.7.5:</strong> <code>ralph.py</code> reports what the agent sessions cost. Each Claude Code session reports its cost at API prices and its tokens; ralph shows the cost on the <code>engine finished</code> line and on the phase's <code>COMPLETE</code> line (every attempt and the verifier together), gives the run's cost and tokens and the plan's total in the final report, and keeps each phase's cost and tokens in the appetite ledger (6.1, 6.4). The appetite itself stayed in phases and agent-minutes until 0.12.0.</p>
 <p><strong>New in 0.7.6:</strong> a scope check after each phase. ralph warns, in yellow, about changed files that are protected (<code>.env</code>, <code>.claude/</code>, <code>.spec/</code>, <code>CLAUDE.md</code>, <code>AGENTS.md</code>, plus the plan's <code>&lt;!-- protected: ... --&gt;</code> lines) or outside the areas the phase names on its <code>Files:</code> / <code>Areas:</code> lines. It is a warning gate: it never fails a phase, which still passes or fails on gates 0-3 (6.2).</p>
-<p><strong>New in 0.7.7:</strong> <code>--strict-mcp</code>, off by default. With it, the implementation and <code>[c]hoose</code> sessions load no MCP server, or only those of each <code>--mcp-config FILE</code>. Without it they load every server you configured; the verifier always runs strict. <strong>0.7.8</strong> adds <code>--model</code> for the implementation sessions. <strong>0.8.0</strong> adds <code>--summary</code> (6.1). <strong>0.9.0</strong> adds gate 2b: every test the plan names must exist, or a fix cycle writes it (6.2). <strong>0.11.0</strong> adds a gate 2 baseline (6.1); <strong>0.12.0</strong> a cost cap, <code>--appetite-cost</code> (6.4); <strong>0.13.0</strong> <code>--scope-check deny</code> (6.2); <strong>0.14.0</strong> rulings, fix-cycle memory, <code>--fix-model</code> (6.1) and a stop on main (8).</p>
+<p><strong>New in 0.7.7:</strong> <code>--strict-mcp</code>, off by default. With it, the implementation and <code>[c]hoose</code> sessions load no MCP server, or only those of each <code>--mcp-config FILE</code>. Without it they load every server you configured; the verifier always runs strict. <strong>0.7.8</strong> adds <code>--model</code> for the implementation sessions. <strong>0.8.0</strong> adds <code>--summary</code> (6.1). <strong>0.9.0</strong> adds gate 2b: every test the plan names must exist, or a fix cycle writes it (6.2). <strong>0.11.0</strong> adds a gate 2 baseline (6.1); <strong>0.12.0</strong> a cost cap, <code>--appetite-cost</code> (6.4); <strong>0.13.0</strong> <code>--scope-check deny</code> (6.2); <strong>0.14.0</strong> rulings, fix-cycle memory, <code>--fix-model</code> (6.1) and a stop on main (8); <strong>0.15.0</strong> gate 4, a code review of each phase (6.1).</p>
 <h2 id="the-process-at-a-glance">1. The process at a glance</h2>
 <p>The bc-harness is a Claude Code plugin that turns an idea into a tested application in a controlled way. It does not write code from a vague request: it first builds a specification with you, splits it into phases, and then lets an autonomous loop implement one phase per fresh session, checking each one with gates it runs itself.</p>
 <p>This guide describes that process from the developer's side: what the harness does at each stage, what it needs from you, and how to recognize and handle what it cannot see. The examples come from a real build — College Harness, an academic system built as a FastAPI API and a React web client — and are shown in boxes like the one below. The full record of that build is the companion tutorial.</p>
@@ -176,7 +176,7 @@ claude plugin install bc-harness-py@beer-and-code</pre>
   <li><strong>5. Restart Claude Code</strong> and type <code>/bc-harness-py:</code> in it: it offers <code>init</code>, <code>plan</code>, <code>prepare</code> and <code>ai-context</code>. Later, <code>claude plugin marketplace update beer-and-code</code> fetches a newer version of the plugin.</li>
   <li><strong>6. Find ralph.py.</strong> It ships inside the installed plugin, in a folder named after the plugin's version: <code>~/.claude/plugins/cache/beer-and-code/bc-harness-py/&lt;version&gt;/scripts/ralph.py</code> (on Windows, <code>~</code> is your user folder). You rarely type it: <code>/prepare</code> ends by printing the exact ralph command for your project. It runs in a terminal at the project root, with the project's own Python, for example (the same line works in Git Bash and PowerShell):</li>
 </ul>
-<pre class="codigo">.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/0.14.0/scripts/ralph.py" --step</pre>
+<pre class="codigo">.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/0.15.0/scripts/ralph.py" --step</pre>
 <ul class="pontos">
   <li>The version is part of the path: after <code>claude plugin marketplace update beer-and-code</code> the new version gets its own folder next to the old one, so a saved command keeps running the old ralph. Use the newest folder, or run <code>/prepare</code> again. The cache is a copy taken at install time: don't edit it.</li>
   <li><strong>Switching from an older local copy.</strong> If you installed the plugin earlier from a folder (a copy of <code>beer-and-code-harness-python</code>), both installs use the marketplace name <code>beer-and-code</code>, so remove the old one first, then add the repository:</li>
@@ -491,7 +491,7 @@ claude plugin marketplace list</pre>
     <tbody>
       <tr><td>Runs on</td><td>bash (Git Bash on Windows)</td><td>Python, natively on Windows</td></tr>
       <tr><td>Git</td><td>Required, clean tree; one commit per phase</td><td>Optional (<code>--no-git</code>, which lists changed files instead); with git, one commit per phase, <code>.phases/</code> kept out (0.7.1+)</td></tr>
-      <tr><td>Gates</td><td>G0–G3, G3 an independent verifier on every phase</td><td>G0–G3 (0.7.0+), G3 an independent verifier, <code>--verify auto</code> by default; your review still follows (<code>--step</code>)</td></tr>
+      <tr><td>Gates</td><td>G0–G3, G3 an independent verifier on every phase</td><td>G0–G3 (0.7.0+), G3 an independent verifier, <code>--verify auto</code> by default; G4 a code review (0.15.0+, <code>--review warn</code> by default); your review still follows (<code>--step</code>)</td></tr>
       <tr><td>Progress</td><td>Live panel in a second terminal (<code>ralph-watch.sh</code>)</td><td><strong>Starting</strong> / <strong>Finished</strong> lines per task in the same terminal (0.5.0+, <code>--progress</code>)</td></tr>
     </tbody>
   </table>
@@ -558,6 +558,19 @@ claude plugin marketplace list</pre>
 <ul class="pontos callout">
   <li><p><strong>Rule:</strong> The verifier confirms that each task is in the code. It does not replace your review: it cannot compare a report with reality, probe a rule with random inputs, or tell that a request sends the wrong id (6.2).</p></li>
 </ul>
+<h4 id="gate-4-the-code-review-0-15-0">Gate 4 — the code review (0.15.0+)</h4>
+<p>Gates 2 and 3 say that the phase works and that every task is in the code. Neither judges how well it is written. After they pass, <code>ralph.py</code> starts a reviewer session that reads <code>.phases/review/&lt;phase&gt;.diff</code> — the files the phase changed and, with git, their diff — with the phase text and the agent's rulings, and reports each problem it finds with a severity:</p>
+<pre class="codigo">[14:05:40]   gate 4: reviewer — model sonnet, shell
+    IMPORTANT src/store.py:42 — the write error is swallowed — a failed save looks like success
+    MINOR src/store.py:7 — name `d` says nothing — readers guess
+[14:06:31]   gate 4: NEEDS-FIXES — 1 critical/important finding(s), 1 minor</pre>
+<ul class="pontos">
+  <li><strong>What it looks for.</strong> Correctness the tests miss (edge cases, error paths), errors swallowed or hidden, tests that assert nothing, duplication, code far more complex than the task needs, security, and the conventions of <code>CLAUDE.md</code>. What the phase text asks for is not a defect: the reviewer marks it “plan-mandated”. CRITICAL is wrong behaviour, data loss or a security hole; IMPORTANT a real defect; MINOR style and naming.</li>
+  <li><strong>What it does with them.</strong> <code>--review warn</code> (the default) reports them and never fails a phase. <code>--review fix</code> sends the critical and important ones to one fix cycle — one of the phase's three attempts — told to verify each finding, fix the right ones and rebut a wrong one with a <code>RALPH-RULING</code>; gates 2 and 3 run again and one re-review follows; what is still open is reported. Minor findings only go to the report. <code>--review off</code> skips the gate.</li>
+  <li><strong>Where they go.</strong> Live, after the gate; in <code>.phases/reviews.md</code>, kept across runs; and in the final report under “Review findings”. A reviewer that gives no verdict is run once more, then the phase goes on without a review.</li>
+  <li><strong>Access, model and cost.</strong> The reviewer has the verifier's tools and <code>--verify-access</code>, and its own model, <code>--review-model</code> (default <code>sonnet</code>). Its cost counts in the phase and the appetite; its log is <code>.phases/logs/&lt;phase&gt;.review-&lt;n&gt;.log</code>.</li>
+  <li><strong>The whole branch.</strong> <code>--final-review</code> (git only): when a run finishes the plan's last pending phase, one more review reads the branch since <code>main</code> or <code>master</code> for what no phase review could see — drift between phases, duplication, gaps — and lists what it declined to judge. Its findings are only reported.</li>
+</ul>
 <h3 id="the-review-checklist-after-gate-3">6.2 The review checklist (after gate 3)</h3>
 <p><code>ralph.py</code>'s verifier (6.1) confirms that every task is in the code. This checklist is still yours: it covers what reading the code cannot settle — numbers in a report, rules that fail on inputs no test tried, requests that send the wrong thing. Since 0.7.6 ralph also flags, after the file list, every changed file that is protected or outside the areas the phase names, and repeats the list in the final report and the phase log: look at those changes first. Since 0.13.0, <code>--scope-check deny</code> also stops those edits as they happen: a hook blocks the agent's Edit or Write of a protected file the phase does not name, the agent is told why and goes on, and ralph lists what was blocked after the phase. Shell commands are not checked, so the warning still matters (<a href="#tabela-14">Table 14</a>).</p>
 <div class="tabela-bloco" id="tabela-14">
@@ -573,6 +586,7 @@ claude plugin marketplace list</pre>
       <tr><td>Do tests check what is sent?</td><td>Look for assertions on payloads, not only on screen state</td><td>Wrong ids or fields sent to the server</td></tr>
       <tr><td>Did the agent report limits?</td><td>Read the end of its reply</td><td>Partial phases; contract gaps</td></tr>
       <tr><td>Did the agent decide what the plan didn't?</td><td>Read the rulings in the final report, or <code>.phases/rulings.md</code> (0.14.0+)</td><td>Choices you would have made differently</td></tr>
+      <tr><td>Did the reviewer find something?</td><td>Read “Review findings” in the final report, or <code>.phases/reviews.md</code> (0.15.0+); check each against the code</td><td>Quality problems the gates let through</td></tr>
     </tbody>
   </table>
 </div>
@@ -593,6 +607,7 @@ claude plugin marketplace list</pre>
       <tr><td>The agent found a problem outside the phase</td><td>Verify it; fix it as the developer or plan it</td></tr>
       <tr><td>A red suite after 3 attempts</td><td>Read the log in <code>.phases/logs/</code>; restore the backup if the code is worse</td></tr>
       <tr><td>ralph reports gate 3 FAILED (× TASK n)</td><td>The verifier found a task missing; the fix cycle already got its reason. Still failing after 3 attempts: read <code>.phases/logs/&lt;phase&gt;.verify-&lt;n&gt;.log</code> — a real gap goes upstream (chapter 7); a wrong verdict means the task's acceptance criteria need sharpening in the plan, or re-run that phase with <code>--no-verify</code> and review it yourself</td></tr>
+      <tr><td>ralph reports gate 4: NEEDS-FIXES</td><td>With <code>--review warn</code> the phase is still accepted: read each finding, fix the real ones as in chapter 7, or run the phase with <code>--review fix</code>. With <code>fix</code>, what is listed is what one fix cycle left open</td></tr>
       <tr><td>Wrong interpreter, test command or hook behaviour</td><td>Re-run <code>/prepare</code>; never hand-edit the <code>&lt;bc-harness-env&gt;</code> block</td></tr>
       <tr><td>ralph stops: APPETITE (exit code 3)</td><td>The plan outgrew its budget: hammer the scope, re-bet with a reason, or stop (6.4)</td></tr>
       <tr><td>ralph stops: DISCOVERED WORK (exit code 3)</td><td>A session reported work outside its phase: mark each item no-go or planned, and plan it upstream (7.2, 7.3), or answer <code>[c]hoose</code> to have a solution proposed and written into the plan (6.4)</td></tr>
@@ -630,6 +645,9 @@ claude plugin marketplace list</pre>
       <tr><td><code>--verify-model &lt;model&gt;</code></td><td>The verifier's model (default sonnet)</td></tr>
       <tr><td><code>--model &lt;model&gt;</code> / <code>--fix-model &lt;model&gt;</code></td><td>The implementation sessions' model; <code>--fix-model</code> runs only a phase's last attempt on another one, e.g. <code>--model sonnet --fix-model opus</code> (0.14.0)</td></tr>
       <tr><td><code>--allow-main</code></td><td>Run on <code>main</code> or <code>master</code> anyway; without it a real run stops there before phase 1 (0.14.0, chapter 8)</td></tr>
+      <tr><td><code>--review warn|fix|off</code></td><td>Gate 4, a code review of each phase: report the findings (warn, the default), send critical/important ones to one fix cycle (fix), or off (6.1, 0.15.0)</td></tr>
+      <tr><td><code>--review-model &lt;model&gt;</code></td><td>The reviewer's model (default sonnet)</td></tr>
+      <tr><td><code>--final-review</code></td><td>Once the plan's last phase is done, review the whole branch against main/master; reported only (git, 0.15.0)</td></tr>
     </tbody>
   </table>
 </div>
@@ -864,7 +882,7 @@ python &lt;harness&gt;/scripts/ralph.py --no-git --step --input .spec/features/&
       <tr><td><code>/init:user-stories</code></td><td><code>.spec/init/user-stories.md</code></td></tr>
       <tr><td><code>/init:database-schema</code></td><td><code>.spec/init/database-schema.md</code></td></tr>
       <tr><td><code>/init:project-phases ["&lt;focus&gt;"]</code></td><td><code>.spec/init/project-phases.md</code></td></tr>
-      <tr><td><code>python scripts/ralph.py [options]</code></td><td>Code; .phases/ (split phases, prompts, logs, .progress, appetite.json, discovered.md, rulings.md, .failed)</td></tr>
+      <tr><td><code>python scripts/ralph.py [options]</code></td><td>Code; .phases/ (split phases, prompts, logs, .progress, appetite.json, discovered.md, rulings.md, reviews.md, review/, .failed)</td></tr>
       <tr><td><code>/ai-context [--adopt]</code></td><td><code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/*.md</code></td></tr>
       <tr><td><code>/prepare [--check] [--plan &lt;file&gt;]</code></td><td><code>.claude/</code> test-runner, hook and settings entry; the <code>&lt;bc-harness-env&gt;</code> block; <code>testpaths</code>; <code>.venv</code></td></tr>
       <tr><td><code>/plan "&lt;feature&gt;"</code></td><td>.spec/features/&lt;slug&gt;/ SPEC, PLAN, PHASES — PHASES.md carries the appetite line</td></tr>
@@ -874,7 +892,7 @@ python &lt;harness&gt;/scripts/ralph.py --no-git --step --input .spec/features/&
 <h4 id="files-a-finished-project-contains">Files a finished project contains</h4>
 <pre class="codigo">my-app-api/
   .spec/init/          description, stories, schema, phase plan (all tasks [x])
-  .phases/             phases, prompts, logs, .progress, appetite.json, discovered.md, rulings.md, .failed
+  .phases/             phases, prompts, logs, .progress, appetite.json, discovered.md, rulings.md, reviews.md, review/, .failed
   .claude/             test-runner subagent, post-edit hook (written by /prepare)
   AGENTS.md CLAUDE.md  conventions + &lt;bc-harness-env&gt; block
   .venv/               the project environment (created by /prepare)

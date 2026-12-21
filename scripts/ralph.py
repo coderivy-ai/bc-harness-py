@@ -167,6 +167,18 @@ lines) and asks for the root cause first. --fix-model (RALPH_FIX_MODEL) runs a p
 attempt on another model. On main/master ralph stops before phase 1 unless --allow-main
 (RALPH_ALLOW_MAIN=1). The phase prompt asks for each item's tests before its code.
 
+New in 0.15.0 (ideas from obra/superpowers, MIT). Gate 4, a code review: after gates 2-3 pass,
+a read-only reviewer session (the verifier's tools; --review-model, default sonnet) reads
+.phases/review/<phase>.diff — the files the phase changed and, with git, their diff — and
+reports `REVIEW: CRITICAL|IMPORTANT|MINOR <file:line> — <what> — <why>` lines and a
+REVIEW-VERDICT. --review warn (default; RALPH_REVIEW) reports them and never fails a phase;
+fix sends the critical and important ones to one fix cycle (verify each finding, fix it or
+rebut it with a RALPH-RULING), which runs gates 2-3 again and gets one re-review; what is still
+open is reported. off skips it. Findings are kept in .phases/reviews.md and listed in the final
+report; the review's cost counts in the phase. --final-review (RALPH_FINAL_REVIEW=1): once the
+plan's last phase is done, one review of the whole branch against main/master, with a
+"declined to judge" list; its findings are only reported.
+
 Gates implemented here:
     0. the engine actually finished
     1. did the session write code? — recorded as a signal, never a verdict,
@@ -188,6 +200,9 @@ Gates implemented here:
        session, so it cannot change anything). A verifier that
        crashes or gives no verdicts is retried once before the gate fails. Its
        time counts against the appetite. Logs: .phases/logs/<phase>.verify-<n>.log.
+    4. (since 0.15.0) a code review of the phase's diff: findings by severity.
+       --review warn (default) reports them; fix sends critical/important ones to
+       one fix cycle and re-reviews once; off. Logs: .phases/logs/<phase>.review-<n>.log.
 
 Usage:
     python ralph.py                                  # auto-resolves the phase plan
@@ -208,6 +223,8 @@ Usage:
     python ralph.py --model opus                     # implementation sessions on Opus
     python ralph.py --fix-model opus                 # ... only the last fix attempt on Opus
     python ralph.py --allow-main                     # commit phases on main/master
+    python ralph.py --review fix                     # gate 4 findings go to a fix cycle
+    python ralph.py --final-review                   # review the whole branch at the end
     python ralph.py --strict-mcp                     # sessions load no MCP servers
     python ralph.py --mcp-config .mcp.json           # ... only the project's
 
@@ -252,7 +269,9 @@ DISCOVERED_FILE = PHASES_DIR / "discovered.md"   # work reported outside its pha
 FAILED_FILE = PHASES_DIR / ".failed"
 BASELINE_FILE = PHASES_DIR / "baseline.json"   # tests that already failed before a phase (0.11.0)
 RULINGS_FILE = PHASES_DIR / "rulings.md"      # the agent's departures from the plan (0.14.0)
-PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE, BASELINE_FILE, RULINGS_FILE)
+REVIEWS_FILE = PHASES_DIR / "reviews.md"      # gate 4 and final review findings (0.15.0)
+PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE, BASELINE_FILE, RULINGS_FILE,
+                   REVIEWS_FILE)
 BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
 ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
@@ -277,6 +296,12 @@ GUARDED_BRANCHES = ("main", "master")
 LAST_FIXES: list[str] = []
 LAST_RULINGS: list[str] = []
 RUN_RULINGS: list[tuple[str, str]] = []   # (phase title, ruling) recorded during this run
+# Gate 4, the code review (0.15.0): warn | fix | off (--review), and the reviewer's model.
+REVIEW_MODE = os.environ.get("RALPH_REVIEW", "").strip() or "warn"
+REVIEW_MODEL = os.environ.get("RALPH_REVIEW_MODEL", "").strip() or "sonnet"
+FINAL_REVIEW = os.environ.get("RALPH_FINAL_REVIEW", "") not in ("", "0")
+RUN_REVIEW: list[tuple[str, str, str]] = []   # (phase title, severity, finding) still open after gate 4
+FINAL_REVIEW_RESULT: list[tuple[str, str, str]] = []   # ("finding", severity, text) | ("declined", "", text)
 VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | deny | off (--scope-check)
@@ -1579,8 +1604,8 @@ def kill_tree(proc: subprocess.Popen) -> None:
             proc.kill()
 
 
-def verifier_args() -> list[str]:
-    """Flags of a gate-3 verifier session.
+def verifier_args(model: str | None = None) -> list[str]:
+    """Flags of a gate-3 verifier session, and of a gate-4 reviewer (with its own `model`).
 
     Never --dangerously-skip-permissions: that flag approves EVERY tool, and then
     --allowedTools restricts nothing (checked against Claude Code 2.1: a verifier
@@ -1595,7 +1620,7 @@ def verifier_args() -> list[str]:
         tools += shells
         # Without pre-approval a headless session's shell call is refused.
         extra = ["--allowedTools", ",".join(shells)]
-    return ["--model", VERIFY_MODEL, "--strict-mcp-config", "--tools", ",".join(tools), *extra]
+    return ["--model", model or VERIFY_MODEL, "--strict-mcp-config", "--tools", ",".join(tools), *extra]
 
 
 def session_model_args(model: str | None = None) -> list[str]:
@@ -1659,6 +1684,8 @@ def run_engine(
     cmd = [exe, "-p", "--output-format", "stream-json", "--verbose"]
     if role == "verify":
         cmd += verifier_args()
+    elif role == "review":
+        cmd += verifier_args(REVIEW_MODEL)
     else:
         cmd.insert(1, "--dangerously-skip-permissions")
         cmd += session_model_args(model) + session_mcp_args() + protect_args()
@@ -2034,7 +2061,7 @@ _TEST_COMMAND = re.compile(r"\b(pytest|unittest|vitest|jest|phpunit|go test|carg
 
 @dataclass
 class SessionSummary:
-    role: str = "impl"                   # impl | verify
+    role: str = "impl"                   # impl | verify | review
     started: str = ""
     outcome: str = "no result event"     # success, or the error subtype
     seconds: float | None = None
@@ -2142,6 +2169,8 @@ def _summarize_events(lines: list[str], role: str) -> list[SessionSummary]:
 
 
 def _phase_title(stem: str) -> str:
+    if stem == "branch":
+        return "The whole branch (--final-review)"
     path = PHASES_DIR / f"{stem}.md"
     if path.is_file():
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -2186,7 +2215,11 @@ def _session_lines(s: SessionSummary, label: str) -> list[str]:
         out.append(f"- RALPH-DISCOVERED: {item}")
     for ruling in s.rulings:
         out.append(f"- RALPH-RULING: {ruling}")
-    if s.role == "verify":
+    if s.role == "review":
+        findings, verdict = parse_review(s.reply)
+        out += [f"- REVIEW: {sev} {text}" for sev, text in findings]
+        out.append(f"- REVIEW-VERDICT: {verdict or 'none'}")
+    elif s.role == "verify":
         verdicts = parse_verdicts(s.reply)
         for n in sorted(verdicts):
             status, reason = verdicts[n]
@@ -2202,7 +2235,7 @@ def build_summary(only: str | None = None) -> str | None:
     files = sorted(LOG_DIR.glob("*.jsonl")) if LOG_DIR.is_dir() else []
     by_phase: dict[str, list[Path]] = {}
     for f in files:
-        by_phase.setdefault(f.stem.split(".verify-")[0], []).append(f)
+        by_phase.setdefault(re.split(r"\.(?:verify|review)-", f.stem)[0], []).append(f)
     wanted = re.compile(rf"^phase-0*{re.escape(only)}-") if only else None
     out = ["# Session summary", "",
            "From `.phases/logs/*.jsonl` (the latest run). Cost is at API prices.", ""]
@@ -2212,7 +2245,7 @@ def build_summary(only: str | None = None) -> str | None:
             continue
         found = True
         sessions: list[tuple[str, SessionSummary]] = []
-        for f in (f for f in by_phase[stem] if ".verify-" not in f.name):
+        for f in (f for f in by_phase[stem] if ".verify-" not in f.name and ".review-" not in f.name):
             lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
             for i, s in enumerate(_summarize_events(lines, "impl"), 1):
                 sessions.append((f"Implementation session {i}", s))
@@ -2223,14 +2256,23 @@ def build_summary(only: str | None = None) -> str | None:
             label = f"Verifier after attempt {tag.rstrip('b')}" + (" (retry)" if tag.endswith("b") else "")
             for s in _summarize_events(lines, "verify"):
                 sessions.append((label, s))
+        for f in sorted(f for f in by_phase[stem] if ".review-" in f.name):
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+            tag = f.stem.split(".review-")[1]
+            label = ("Final review of the branch" if tag.rstrip("b") == "final"
+                     else f"Reviewer after attempt {tag.rstrip('b')}") + (" (retry)" if tag.endswith("b") else "")
+            for s in _summarize_events(lines, "review"):
+                sessions.append((label, s))
         total = Usage()
         seconds = 0.0
         for _, s in sessions:
             total.add(s.usage)
             seconds += s.seconds or 0
         n_impl = sum(1 for _, s in sessions if s.role == "impl")
-        head = (f"{n_impl} implementation and {len(sessions) - n_impl} verifier session(s) · "
-                f"{format_duration(int(seconds))}")
+        n_review = sum(1 for _, s in sessions if s.role == "review")
+        n_verify = len(sessions) - n_impl - n_review
+        head = (f"{n_impl} implementation, {n_verify} verifier and {n_review} reviewer session(s) · " if n_review
+                else f"{n_impl} implementation and {n_verify} verifier session(s) · ") + format_duration(int(seconds))
         if total.reported:
             head += f" · {total.short()} · {total.tokens_text()}"
         out += [f"## {_phase_title(stem)}", "", head, ""]
@@ -3478,6 +3520,345 @@ def gate3(
     return True, "", False
 
 
+# ---------------------------------------------------------------------------
+# Gate 4 — code review (0.15.0). Gates 2-3 say the phase works and every task is
+# there; nothing judged the quality of the change: swallowed errors, tests that
+# assert nothing, duplication, over-building. A read-only reviewer session reads a
+# diff of the phase's own files and reports findings by severity. Adapted from
+# obra/superpowers' task reviewer and receiving-code-review (MIT).
+# ---------------------------------------------------------------------------
+
+REVIEW_DIR = PHASES_DIR / "review"
+REVIEW_PACKAGE_LIMIT = 300_000   # characters of diff kept in a package; the reviewer reads files for the rest
+
+REVIEW_TEMPLATE = """RALPH-REVIEW — gate 4, code review
+
+You are a senior engineer reviewing one phase of work before it is committed. {access}
+The phase already passed the project's test suite and an independent check that
+every task is in the code. Your job is different: judge the QUALITY of the change.
+
+## What to read
+- The review package, {package}: the files the phase changed and their diff.
+  Read the files themselves too wherever the diff is not enough.
+- The phase text at the end of this prompt: what was asked.
+- The project's conventions: CLAUDE.md and AGENTS.md, if they exist.
+{rulings}{earlier}
+## What to look for
+- Correctness the tests do not cover: edge cases, error paths, wrong conditions,
+  off-by-one, resources never closed, state shared by accident.
+- Errors swallowed or hidden; fallbacks that mask a failure.
+- Tests that assert nothing, only that the code runs, or that mirror the implementation.
+- Duplication, dead code, misleading names, code far more complex than the task needs.
+- Security: secrets in the code, injection, unsafe deserialisation, paths taken from input.
+- Departures from the project's conventions.
+
+## Rules
+- Do not trust the agent's comments or report: read the code.
+- What the phase text explicitly asks for is not a defect. If you think it is wrong,
+  report it as MINOR and write "plan-mandated" in it.
+- A ruling above is a decision the agent made on purpose and said so: judge it, but do
+  not report it as an unexplained change.
+- Severity: CRITICAL = wrong behaviour, data loss or a security hole; IMPORTANT = a
+  real defect, or a maintainability problem that will bite soon; MINOR = style,
+  naming, small cleanups.
+- Every finding names a file and line, what is wrong, and why it matters.
+- Never run the full test suite, never start anything in the background, never use
+  subagents, and never create, edit or delete a file.
+
+## Output — mandatory
+You run headless: the session ends with this reply. End it with one line per finding,
+then the verdict line, nothing after it:
+REVIEW: CRITICAL|IMPORTANT|MINOR <file>:<line> — <what is wrong> — <why it matters>
+REVIEW-VERDICT: APPROVED       (no CRITICAL or IMPORTANT finding)
+REVIEW-VERDICT: NEEDS-FIXES    (at least one CRITICAL or IMPORTANT finding)
+Never end without the verdict line, and never say you will wait for something.
+
+## Phase under review
+{phase_body}
+"""
+
+REVIEW_RULINGS = """
+## Decisions the agent reported (RALPH-RULING lines)
+{items}
+"""
+
+REVIEW_EARLIER = """
+## Findings of the earlier review — check these first
+A fix cycle was asked to fix these, or to explain with a RALPH-RULING why a finding is
+wrong. Report again each one that is still there; drop the ones that are fixed or
+rightly rebutted.
+{items}
+"""
+
+REVIEW_FIX_CAUSE = """A code review of this phase (gate 4) found these problems:
+{items}
+
+How to handle review findings:
+- Verify each finding against the code before changing anything: a reviewer can be wrong.
+- If a finding is right, fix it, with a RALPH-FIX line.
+- If a finding is wrong, do not change the code for it. Write
+  RALPH-RULING: not fixed: <the finding> — <why it is wrong> — <cost if I am wrong>
+- Fix only these findings: do not refactor anything else. The phase's tasks are done and
+  its suite is green: keep it green.
+MINOR findings are not listed here; they go to the developer's report."""
+
+FINAL_REVIEW_TEMPLATE = """RALPH-REVIEW — final review of the whole branch
+
+You are a senior engineer reviewing a whole feature branch before it is merged. {access}
+Every phase of the plan {plan} was built, tested, verified and reviewed on its own.
+Your job is what no phase review could see: how the pieces fit together.
+
+## What to read
+- The review package, {package}: the branch's commits, its diff stat and its diff
+  against {base}. Read the files themselves wherever the diff is not enough.
+- The plan, {plan}, and the project's conventions (CLAUDE.md, AGENTS.md).
+
+## What to look for
+- Inconsistencies between phases: two ways of doing the same thing, names that drifted,
+  interfaces one phase produces and another uses differently.
+- Duplication across phases; code a later phase made dead.
+- Gaps between the plan and the whole: behaviour no phase owns, error paths that cross phases.
+- Security and data handling across the feature.
+
+## Rules
+- Do not trust comments or commit messages: read the code.
+- Severity: CRITICAL = wrong behaviour, data loss or a security hole; IMPORTANT = a
+  real defect, or a maintainability problem that will bite soon; MINOR = the rest.
+- Never run the full test suite, never start anything in the background, never use
+  subagents, and never create, edit or delete a file.
+- Declined to judge: when something needs evidence you do not have (load figures, a
+  running service, a product decision), do not guess — list it.
+
+## Output — mandatory
+End your reply with these lines, nothing after them:
+REVIEW: CRITICAL|IMPORTANT|MINOR <file>:<line> — <what is wrong> — <why it matters>
+REVIEW-DECLINED: <what you did not judge> — <what evidence it needs>
+REVIEW-VERDICT: APPROVED | NEEDS-FIXES
+"""
+
+_REVIEW_LINE = re.compile(
+    r"^[ \t>*`_\-]*REVIEW[ \t]*:[ \t]*[*`_]*[ \t]*(CRITICAL|IMPORTANT|MINOR)\b[*`_]*[ \t]*(.*?)[ \t*`_]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_REVIEW_DECLINED = re.compile(r"^[ \t>*`_\-]*REVIEW-DECLINED[ \t]*:[ \t]*[*`_]*[ \t]*(.+?)[ \t*`_]*$",
+                              re.IGNORECASE | re.MULTILINE)
+_REVIEW_VERDICT = re.compile(
+    r"^[ \t>*`_\-]*REVIEW-VERDICT[ \t]*:[ \t]*[*`_]*[ \t]*(APPROVED|NEEDS-FIXES)\b", re.IGNORECASE | re.MULTILINE
+)
+BLOCKING = ("CRITICAL", "IMPORTANT")
+
+
+def parse_review(text: str) -> tuple[list[tuple[str, str]], str | None]:
+    """([(severity, finding)], verdict) from a reviewer's reply; each finding once, the last verdict wins."""
+    findings: list[tuple[str, str]] = []
+    for severity, finding in _REVIEW_LINE.findall(text):
+        item = (severity.upper(), finding.strip())
+        if item[1] and item not in findings:
+            findings.append(item)
+    verdicts = _REVIEW_VERDICT.findall(text)
+    return findings, (verdicts[-1].upper() if verdicts else None)
+
+
+def _git_out(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", check=False).stdout
+
+
+def _new_file_diff(path: str) -> str:
+    """A file git does not know yet, as a diff that adds every line."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return ""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"--- /dev/null\n+++ b/{path}\n(binary file, {len(data)} bytes)\n"
+    lines = text.splitlines()
+    return f"--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
+
+
+def write_review_package(name: str, title: str, paths: set[str], use_git: bool) -> Path:
+    """.phases/review/<name>.diff: the files a phase changed and, with git, their diff (one file to read)."""
+    REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    files = sorted(paths)
+    out = [f"# Review package — {title}", "", f"## Files the phase changed ({len(files)})", ""]
+    out += [f"- {p}" + ("" if Path(p).exists() else " (deleted)") for p in files]
+    out.append("")
+    if use_git and files:
+        tracked = set(_git_out("ls-files", "--", *files).splitlines())
+        known = [p for p in files if p in tracked]
+        new = [p for p in files if p not in tracked and Path(p).is_file()]
+        diff = ""
+        if known:
+            out += ["## Diff stat", "", "```", _git_out("diff", "--stat", "HEAD", "--", *known).rstrip(), "```", ""]
+            diff = _git_out("diff", "-U10", "HEAD", "--", *known)
+        diff += "".join(_new_file_diff(p) for p in new)
+        if len(diff) > REVIEW_PACKAGE_LIMIT:
+            diff = diff[:REVIEW_PACKAGE_LIMIT] + "\n... (diff cut here: read the files listed above for the rest)\n"
+        out += ["## Diff (10 lines of context; files new to git are shown whole)", "", "```diff", diff.rstrip(),
+                "```", ""]
+    else:
+        out += ["No git diff: read each file listed above.", ""]
+    package = REVIEW_DIR / f"{name}.diff"
+    package.write_text("\n".join(out), encoding="utf-8")
+    return package
+
+
+def _run_reviewer(prompt: str, name: str, engine: str, input_file: Path, phase: Phase,
+                  label: str) -> tuple[list[tuple[str, str]], str | None, str]:
+    """Run one review session (retried once when it gives no verdict). Returns (findings, verdict, reply)."""
+    prompt_path = PROMPT_DIR / f"{name}.txt"
+    prompt_path.write_text(prompt, encoding="utf-8")
+    findings: list[tuple[str, str]] = []
+    verdict: str | None = None
+    reply = ""
+    for run in (1, 2):
+        log_path = LOG_DIR / f"{name}{'' if run == 1 else 'b'}.log"
+        log(f"  {label}: reviewer — model {REVIEW_MODEL}, {VERIFY_ACCESS}{' (second try)' if run == 2 else ''}")
+        engine_before = engine_mark()
+        try:
+            finished, gave_up = run_engine_through_limits(engine, prompt_path, log_path, False, None, role="review")
+        finally:   # review time is agent time: it counts against the appetite and the phase cost
+            record_engine_time(input_file, phase, engine_before)
+        if gave_up:
+            warn(f"  {label} skipped — the usage limit; the phase is not held back by its review")
+            return [], None, ""
+        reply = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+        findings, verdict = parse_review(reply)
+        if finished and verdict:
+            break
+        warn(f"  {label}: " + (f"the reviewer did not finish ({ENGINE_ERROR})" if not finished
+                               else "the reviewer gave no REVIEW-VERDICT line"))
+    else:
+        warn(f"  {label}: no REVIEW-VERDICT, twice — no review for this phase; it goes on")
+    return findings, verdict, reply
+
+
+def _show_findings(findings: list[tuple[str, str]]) -> None:
+    for severity, text in findings:
+        color = C.RED if severity == "CRITICAL" else C.YELLOW if severity == "IMPORTANT" else ""
+        print(f"    {color}{severity} {text}{C.OFF if color else ''}")
+
+
+def gate4(
+    phase: Phase, attempt: int, paths: set[str], use_git: bool, input_file: Path, engine: str,
+    rulings: list[str], earlier: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Gate 4. Returns the findings; it never fails a phase by itself (run_phase decides on --review fix)."""
+    if REVIEW_MODE == "off":
+        return []
+    if not paths:
+        log("  gate 4 skipped — the phase changed no files, so there is nothing to review")
+        return []
+    package = write_review_package(phase.path.stem, phase.title, paths, use_git)
+    prompt = REVIEW_TEMPLATE.format(
+        access=VERIFY_ACCESS_TEXT[VERIFY_ACCESS],
+        package=package.as_posix(),
+        rulings=REVIEW_RULINGS.format(items="\n".join(f"- {r}" for r in rulings)) if rulings else "",
+        earlier=REVIEW_EARLIER.format(items="\n".join(f"- {s} {t}" for s, t in earlier)) if earlier else "",
+        phase_body=phase.path.read_text(encoding="utf-8"),
+    )
+    findings, verdict, _ = _run_reviewer(prompt, f"{phase.path.stem}.review-{attempt}", engine, input_file,
+                                         phase, "gate 4")
+    if verdict is None and not findings:
+        return []
+    blocking = [f for f in findings if f[0] in BLOCKING]
+    _show_findings(findings)
+    if blocking:
+        fail(f"  gate 4: NEEDS-FIXES — {len(blocking)} critical/important finding(s)"
+             + (f", {len(findings) - len(blocking)} minor" if len(findings) > len(blocking) else ""))
+    else:
+        success("  gate 4 PASSED — the review found no critical or important problem"
+                + (f" ({len(findings)} minor)" if findings else ""))
+    return findings
+
+
+def review_fix_cause(blocking: list[tuple[str, str]]) -> str:
+    return REVIEW_FIX_CAUSE.format(items="\n".join(f"- {s} {t}" for s, t in blocking))
+
+
+_REVIEW_ITEM = re.compile(r"^- (.+) — in .+? · plan (\S+) on \S+\s*$")
+
+
+def collect_review(title: str, findings: list[tuple[str, str]], input_file: Path) -> None:
+    """Keep a phase's open findings: .phases/reviews.md (kept across runs) and this run's final report."""
+    if not findings:
+        return
+    key = plan_key(input_file)
+    old = REVIEWS_FILE.read_text(encoding="utf-8") if REVIEWS_FILE.is_file() else ""
+    known = {(m.group(1).lower(), m.group(2)) for m in map(_REVIEW_ITEM.match, old.splitlines()) if m}
+    lines = []
+    for severity, text in findings:
+        RUN_REVIEW.append((title, severity, text))
+        line = f"{severity} {text}"
+        if (line.lower(), key) in known:
+            continue
+        known.add((line.lower(), key))
+        lines.append(f"- {line} — in {title} · plan {key} on {datetime.now():%Y-%m-%d}")
+    if lines:
+        PHASES_DIR.mkdir(parents=True, exist_ok=True)
+        header = "" if old else (
+            "# Review findings — gate 4 and the final review\n\n"
+            "Each line: severity file:line — what — why — the phase and plan it came from.\n\n"
+        )
+        with REVIEWS_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(header + "".join(line + "\n" for line in lines))
+
+
+def review_base() -> tuple[str, str] | None:
+    """(merge-base commit, branch name) of HEAD with main/master, or None when there is nothing to compare."""
+    head = _git_out("rev-parse", "HEAD").strip()
+    for candidate in ("main", "master", "origin/main", "origin/master"):
+        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", candidate], capture_output=True,
+                          check=False).returncode:
+            continue
+        base = _git_out("merge-base", "HEAD", candidate).strip()
+        if base and base != head:
+            return base, candidate
+    return None
+
+
+def final_review(input_file: Path, phase: Phase, engine: str) -> None:
+    """--final-review: one review of the whole branch against main/master; findings are only reported."""
+    found = review_base()
+    print()
+    if found is None:
+        warn("Final review skipped — no commits on this branch beyond main/master to review")
+        return
+    base, branch = found
+    REVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    commits = _git_out("log", "--oneline", "--reverse", f"{base}..HEAD").rstrip()
+    diff = _git_out("diff", "-U10", f"{base}..HEAD")
+    if len(diff) > REVIEW_PACKAGE_LIMIT:
+        diff = diff[:REVIEW_PACKAGE_LIMIT] + "\n... (diff cut here: read the files for the rest)\n"
+    package = REVIEW_DIR / "branch.diff"
+    package.write_text("\n".join([
+        f"# Review package — the branch since {branch} ({base[:10]})", "",
+        "## Commits", "", "```", commits, "```", "",
+        "## Diff stat", "", "```", _git_out("diff", "--stat", f"{base}..HEAD").rstrip(), "```", "",
+        "## Diff (10 lines of context)", "", "```diff", diff.rstrip(), "```", "",
+    ]), encoding="utf-8")
+    log(f"Final review of the branch since {branch} ({len(commits.splitlines())} commit(s))")
+    prompt = FINAL_REVIEW_TEMPLATE.format(access=VERIFY_ACCESS_TEXT[VERIFY_ACCESS], plan=input_file.as_posix(),
+                                          package=package.as_posix(), base=branch)
+    findings, verdict, reply = _run_reviewer(prompt, "branch.review-final", engine, input_file, phase,
+                                             "final review")
+    declined = [d.strip() for d in _REVIEW_DECLINED.findall(reply)]
+    FINAL_REVIEW_RESULT.extend([("finding", s, t) for s, t in findings] + [("declined", "", d) for d in declined])
+    if verdict is None and not findings:
+        return
+    _show_findings(findings)
+    for item in declined:
+        print(f"    declined to judge: {item}")
+    collect_review("final review", findings, input_file)
+    del RUN_REVIEW[len(RUN_REVIEW) - len(findings):]   # the final report lists them in their own section
+    if any(s in BLOCKING for s, _ in findings):
+        warn(f"Final review: NEEDS-FIXES — {len(findings)} finding(s); nothing is fixed automatically")
+    else:
+        success("Final review: APPROVED" + (f" ({len(findings)} minor finding(s))" if findings else ""))
+
+
 def run_phase(
     phase: Phase,
     index: int,
@@ -3518,6 +3899,9 @@ def run_phase(
     history: list[str] = []
     fixes: list[str] = []
     rulings: list[str] = []
+    all_rulings: list[str] = []          # every attempt's, for the reviewer (0.15.0)
+    review_asked: list[tuple[str, str]] = []   # the findings a --review fix cycle was given (once per phase)
+    review_findings: list[tuple[str, str]] = []
 
     def failed_at(where: str) -> None:
         note = f"Attempt {attempt}: failed at {where}"
@@ -3546,6 +3930,7 @@ def run_phase(
             raise
         # Read now: the gate-3 verifier session runs the engine again.
         fixes, rulings = list(LAST_FIXES), list(LAST_RULINGS)
+        all_rulings += [r for r in rulings if r not in all_rulings]
         if not dry_run:
             # Every attempt counts, fix cycles included — that is what was spent.
             record_engine_time(input_file, phase, engine_before)
@@ -3666,6 +4051,20 @@ def run_phase(
         if gave_up_on_limit:
             break
         if passed3:
+            # Gate 4 — a code review of the phase's diff (0.15.0). Never fails a phase by itself:
+            # --review fix spends one fix cycle on its critical and important findings.
+            review_findings = gate4(phase, attempt, agent_changed, use_git, input_file, engine,
+                                    all_rulings, review_asked)
+            blocking = [f for f in review_findings if f[0] in BLOCKING]
+            if REVIEW_MODE == "fix" and blocking and not review_asked and attempt <= MAX_RETRIES:
+                review_asked = blocking
+                failed_at(f"gate 4 — the review found {len(blocking)} critical/important finding(s)")
+                prompt_path = build_retry_prompt(phase, input_file, review_fix_cause(blocking), history)
+                continue
+            if blocking:
+                warn(f"  gate 4: {len(blocking)} finding(s) left open — "
+                     + ("--review warn reports them; the phase is accepted" if REVIEW_MODE == "warn"
+                        else "listed in the final report; the review asks for one fix cycle only"))
             ok = True
             break
         failed_at("gate 3 — the verifier found tasks incomplete")
@@ -3706,6 +4105,7 @@ def run_phase(
         report_changes(before, after)
         scope_check(phase, input_file, changed_paths(before, after) - suite_paths, log_path)
         report_protect_blocks(log_path)
+        collect_review(phase.title, review_findings, input_file)
         if use_git:
             git_commit(phase.title, changed_paths(before, after))
         mark_done(phase)
@@ -3800,6 +4200,18 @@ def main() -> int:
         "Env: RALPH_ALLOW_MAIN=1",
     )
     parser.add_argument(
+        "--review", choices=["warn", "fix", "off"],
+        help="gate 4, a code review of each phase's diff: warn (default: report the findings, never fail a "
+        "phase), fix (critical/important findings go to one fix cycle, then one re-review) or off. "
+        "Env: RALPH_REVIEW",
+    )
+    parser.add_argument("--review-model", help="reviewer model (default: sonnet). Env: RALPH_REVIEW_MODEL")
+    parser.add_argument(
+        "--final-review", action="store_true",
+        help="once the plan's last phase is done, review the whole branch against main/master (needs git); "
+        "findings are only reported. Env: RALPH_FINAL_REVIEW=1",
+    )
+    parser.add_argument(
         "--verify-access", choices=["read-only", "shell"],
         help="what the verifier may use: shell (default: Read, Glob, Grep and a pre-approved "
         "shell for quick checks such as one test; not enforced read-only) or read-only (only "
@@ -3877,6 +4289,13 @@ def main() -> int:
     MODEL = (args.model or MODEL).strip()
     FIX_MODEL = (args.fix_model or FIX_MODEL).strip()
     ALLOW_MAIN = ALLOW_MAIN or args.allow_main
+    global REVIEW_MODE, REVIEW_MODEL, FINAL_REVIEW
+    REVIEW_MODE = args.review or REVIEW_MODE
+    REVIEW_MODEL = (args.review_model or REVIEW_MODEL).strip()
+    FINAL_REVIEW = FINAL_REVIEW or args.final_review
+    if REVIEW_MODE not in ("warn", "fix", "off"):
+        fail(f"Invalid RALPH_REVIEW: '{REVIEW_MODE}' — use warn, fix or off.")
+        return 1
     VERIFY_ACCESS = args.verify_access or VERIFY_ACCESS
     if VERIFY_MODE not in ("always", "auto", "off"):
         fail(f"Invalid RALPH_VERIFY: '{VERIFY_MODE}' — use always, auto or off.")
@@ -3898,7 +4317,14 @@ def main() -> int:
 
     use_git = preflight(args.engine, input_file, args.dry_run, args.no_git)
     fix_model = f" · {FIX_MODEL} (last fix attempt)" if FIX_MODEL else ""
-    log(f"Model: {MODEL or 'Claude Code default'} (implementation){fix_model} · {VERIFY_MODEL} (gate 3 verifier)")
+    reviewer = f" · {REVIEW_MODEL} (gate 4 reviewer)" if REVIEW_MODE != "off" or FINAL_REVIEW else ""
+    log(f"Model: {MODEL or 'Claude Code default'} (implementation){fix_model} · {VERIFY_MODEL} (gate 3 verifier)"
+        f"{reviewer}")
+    log({"warn": "Review: gate 4: warn — each phase's diff is reviewed; findings are reported, never fail a phase",
+         "fix": "Review: gate 4: fix — critical/important findings go to one fix cycle, then one re-review",
+         "off": "Review: gate 4: off — no code review"}[REVIEW_MODE])
+    if FINAL_REVIEW and not use_git:
+        warn("--final-review needs git: the branch cannot be reviewed without it — skipped")
     log(describe_mcp())
     if SCOPE_CHECK == "deny":
         log("Scope check: deny — Edit/Write of protected files is blocked while implementation "
@@ -4027,6 +4453,7 @@ def main() -> int:
                                      args.appetite_cost, args.appetite_cost_unit)
         return True
 
+    last_run: Phase | None = None
     for i, phase in enumerate(phases, 1):
         if is_done(phase):
             log(f"Skipping {phase.title} (already complete)")
@@ -4041,6 +4468,7 @@ def main() -> int:
             skipped.append(phase.title)
             continue
 
+        last_run = phase
         if run_phase(
             phase, i, len(phases), args.engine, input_file, args.dry_run, use_git, test_cmd, appetite
         ):
@@ -4062,6 +4490,11 @@ def main() -> int:
             all_phases = split_phases(input_file, keep_logs=True)
             appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes,
                                      args.appetite_cost, args.appetite_cost_unit)
+
+    # The final review (0.15.0): once, when this run finished the plan's last pending phase.
+    if (FINAL_REVIEW and use_git and not args.dry_run and completed and not failed and not budget_stopped
+            and last_run is not None and not any(not is_done(p) and not phase_is_cut(p) for p in all_phases)):
+        final_review(input_file, last_run, args.engine)
 
     total_duration = int(time.time() - start)
 
@@ -4103,6 +4536,18 @@ def main() -> int:
              f"(all of them: {RULINGS_FILE}):")
         for title, text in RUN_RULINGS:
             print(f"    {C.YELLOW}{title}: {text}{C.OFF}")
+    if RUN_REVIEW:
+        print()
+        warn(f"Review findings ({len(RUN_REVIEW)}) — gate 4, --review {REVIEW_MODE}; still open, review them "
+             f"(all of them: {REVIEWS_FILE}):")
+        for title, severity, text in RUN_REVIEW:
+            print(f"    {C.YELLOW}{title}: {severity} {text}{C.OFF}")
+    if FINAL_REVIEW_RESULT:
+        print()
+        warn("Final review of the branch — reported only; nothing was fixed:")
+        for kind, severity, text in FINAL_REVIEW_RESULT:
+            print(f"    {C.YELLOW}{severity} {text}{C.OFF}" if kind == "finding"
+                  else f"    declined to judge: {text}")
     if SCOPE_WARNINGS:
         print()
         warn(f"Scope warnings ({len(SCOPE_WARNINGS)}) — review these changes:")

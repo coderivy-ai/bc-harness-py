@@ -32,11 +32,13 @@ from pathlib import Path
 RALPH = Path(os.environ.get("RALPH_PY") or Path(__file__).resolve().parent / "ralph.py")
 
 # The fake engine. Reads the prompt on stdin. An implementation session (any
-# prompt without the RALPH-VERIFY marker) is saved as prompt-<n>.txt and plays
-# call <n> of $MOCK_CALLS; a gate-3 verifier session is saved as verify-<n>.txt
-# and plays call <n> of $MOCK_VERIFY — or, when no verifier script is given,
-# answers DONE for every task the prompt lists. The last entry repeats. Each
-# session's argv goes to <role>-args-<n>.json. A call:
+# prompt without the RALPH-VERIFY or RALPH-REVIEW marker) is saved as
+# prompt-<n>.txt and plays call <n> of $MOCK_CALLS; a gate-3 verifier session is
+# saved as verify-<n>.txt and plays call <n> of $MOCK_VERIFY — or, when no
+# verifier script is given, answers DONE for every task the prompt lists; a
+# gate-4 reviewer session (0.15.0) is saved as review-<n>.txt and plays call <n>
+# of $MOCK_REVIEW — or approves. The last entry repeats. Each session's argv goes
+# to <role>-args-<n>.json. A call:
 #   {"write": {"path": "content"}, "say": ["text", ...],
 #    "result": {...} | null (no result event at all), "exit": 0, "sleep": s,
 #    "events": [raw stream-json events emitted before the text]}
@@ -45,15 +47,20 @@ import json, os, re, sys
 from pathlib import Path
 state = Path(os.environ["MOCK_STATE"])
 prompt = sys.stdin.buffer.read().replace(b"\r\n", b"\n")
-verify = b"RALPH-VERIFY" in prompt
-counter = state / ("verify-count" if verify else "count")
+review = b"RALPH-REVIEW" in prompt
+verify = not review and b"RALPH-VERIFY" in prompt
+role = "review" if review else "verify" if verify else "impl"
+counter = state / ("count" if role == "impl" else f"{role}-count")
 n = int(counter.read_text()) + 1 if counter.exists() else 1
 counter.write_text(str(n))
-(state / (f"verify-{n}.txt" if verify else f"prompt-{n}.txt")).write_bytes(prompt)
-(state / f"{'verify' if verify else 'impl'}-args-{n}.json").write_text(json.dumps(sys.argv[1:]))
-script = os.environ.get("MOCK_VERIFY") if verify else os.environ["MOCK_CALLS"]
+(state / (f"prompt-{n}.txt" if role == "impl" else f"{role}-{n}.txt")).write_bytes(prompt)
+(state / f"{role}-args-{n}.json").write_text(json.dumps(sys.argv[1:]))
+script = {"impl": os.environ["MOCK_CALLS"], "verify": os.environ.get("MOCK_VERIFY"),
+          "review": os.environ.get("MOCK_REVIEW")}[role]
 if script:
     calls = json.loads(Path(script).read_text(encoding="utf-8"))
+elif review:   # default reviewer: nothing to report
+    calls = [{"result": {"subtype": "success", "is_error": False, "result": "REVIEW-VERDICT: APPROVED"}}]
 else:   # default verifier: every listed task is DONE
     listed = re.findall(r"^TASK (\d+) — ", prompt.decode("utf-8"), re.M)
     calls = [{"result": {"subtype": "success", "is_error": False,
@@ -152,7 +159,7 @@ class RalphCase(unittest.TestCase):
     def run_ralph(
         self, plan_rel: str, calls: list[dict], *extra: str,
         test_cmd: str | None = "default", git: bool = False, env_extra: dict | None = None,
-        verify: list[dict] | None = None, answers: str | None = None,
+        verify: list[dict] | None = None, answers: str | None = None, review: list[dict] | None = None,
     ) -> subprocess.CompletedProcess:
         calls_file = self.state / "calls.json"
         calls_file.write_text(json.dumps(calls), encoding="utf-8")
@@ -161,6 +168,10 @@ class RalphCase(unittest.TestCase):
             verify_file = self.state / "verify.json"
             verify_file.write_text(json.dumps(verify), encoding="utf-8")
             env_extra["MOCK_VERIFY"] = str(verify_file)
+        if review is not None:
+            review_file = self.state / "review.json"
+            review_file.write_text(json.dumps(review), encoding="utf-8")
+            env_extra["MOCK_REVIEW"] = str(review_file)
         env = dict(os.environ)
         env.update(
             PATH=str(self.bin) + os.pathsep + env.get("PATH", ""),
@@ -170,6 +181,9 @@ class RalphCase(unittest.TestCase):
             # The test repos start on main or master: the 0.14.0 branch guard would stop
             # every git test. BranchGuard clears this to test the guard itself.
             RALPH_ALLOW_MAIN="1",
+            # Gate 4 (0.15.0) is a session of its own on every phase: off here, so the older
+            # tests count only the sessions they are about. Review turns it back on.
+            RALPH_REVIEW="off",
         )
         env.update(env_extra or {})
         env.pop("CLAUDECODE", None)
@@ -2124,6 +2138,271 @@ class BranchGuard(RalphCase):
     def test_no_git_is_not_guarded(self) -> None:
         proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], env_extra={"RALPH_ALLOW_MAIN": ""})
         self.assertEqual(proc.returncode, 0, self.show(proc))
+
+
+def review(*lines: str, cost: float | None = None) -> dict:
+    """A gate-4 reviewer call whose final reply is these lines."""
+    if cost is not None:
+        return {"result": paid(cost, text="\n".join(lines))}
+    return {"result": {"subtype": "success", "is_error": False, "result": "\n".join(lines)}}
+
+
+IMPORTANT = "REVIEW: IMPORTANT a.txt:1 — the error is swallowed — a failed write looks like success"
+MINOR = "REVIEW: MINOR a.txt:2 — name `x` says nothing — readers guess"
+NEEDS = "REVIEW-VERDICT: NEEDS-FIXES"
+APPROVED = "REVIEW-VERDICT: APPROVED"
+
+
+class ReviewGate(RalphCase):
+    """0.15.0: gate 4, a code review of each phase — warn (default) reports, fix sends a fix cycle."""
+
+    def reviews(self) -> int:
+        c = self.state / "review-count"
+        return int(c.read_text()) if c.exists() else 0
+
+    def review_prompt(self, n: int = 1) -> str:
+        return (self.state / f"review-{n}.txt").read_text(encoding="utf-8")
+
+    def review_args(self, n: int = 1) -> list[str]:
+        return json.loads((self.state / f"review-args-{n}.json").read_text())
+
+    def again(self) -> None:
+        """Make the phase pending again, so the next run has something to review."""
+        (self.proj / ".phases" / ".progress").unlink(missing_ok=True)
+        (self.proj / "a.txt").unlink(missing_ok=True)
+
+    def go(self, calls: list[dict] | None = None, *extra: str, review: list[dict] | None = None,
+           env_extra: dict | None = None, git: bool = False) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", ONE_PHASE)
+        self.need("a.txt")
+        env = {"RALPH_REVIEW": "", "RALPH_REVIEW_MODEL": "", **(env_extra or {})}
+        return self.run_ralph("PLAN.md", calls or [{"write": {"a.txt": "a"}}], *extra, review=review,
+                              env_extra=env, git=git)
+
+    # --- when it runs ------------------------------------------------------
+    def test_on_by_default_after_the_other_gates(self) -> None:
+        proc = self.go()
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.reviews(), 1, self.show(proc))
+        out = proc.stdout
+        self.assertLess(out.index("gate 2 PASSED"), out.index("gate 4 PASSED"), self.show(proc))
+        self.assertIn("gate 4 PASSED", out, self.show(proc))
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+
+    def test_off_never_reviews(self) -> None:
+        first = self.go(None, "--review", "off")
+        self.assertEqual(first.returncode, 0, self.show(first))
+        self.again()
+        second = self.go(env_extra={"RALPH_REVIEW": "off"})
+        self.assertEqual(second.returncode, 0, self.show(second))
+        self.assertEqual(self.calls_made(), 2)
+        self.assertEqual(self.reviews(), 0)
+
+    def test_a_phase_that_changed_nothing_is_not_reviewed(self) -> None:
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [x] Create `a.txt`\n"))
+        proc = self.run_ralph("PLAN.md", [{}], env_extra={"RALPH_REVIEW": ""})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.reviews(), 0, self.show(proc))
+        self.assertIn("gate 4 skipped", proc.stdout, self.show(proc))
+
+    def test_an_invalid_value_stops_before_any_session(self) -> None:
+        proc = self.go(env_extra={"RALPH_REVIEW": "maybe"})
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertEqual(self.calls_made(), 0)
+
+    # --- the prompt and the session ----------------------------------------
+    def test_prompt_has_the_package_the_phase_and_the_rulings(self) -> None:
+        ruling = "RALPH-RULING: wrote a.txt in UTF-8 — the plan says nothing — a reader expecting ASCII"
+        proc = self.go([{"write": {"a.txt": "a"}, "result": reply("done", ruling)}])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        prompt = self.review_prompt()
+        self.assertIn("RALPH-REVIEW", prompt)
+        self.assertIn(".phases/review/phase-01-setup.diff", prompt)
+        self.assertIn("Create `a.txt`", prompt)                       # the phase text
+        self.assertIn("wrote a.txt in UTF-8", prompt)                 # the agent's rulings
+        self.assertIn("REVIEW-VERDICT: APPROVED", prompt)             # the output contract
+        self.assertIn("plan-mandated", prompt)
+        package = (self.proj / ".phases" / "review" / "phase-01-setup.diff").read_text(encoding="utf-8")
+        self.assertIn("a.txt", package)
+
+    def test_the_package_has_the_diff_with_git(self) -> None:
+        if shutil.which("git") is None:
+            self.skipTest("git not installed")
+        for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+            subprocess.run(["git", *args], cwd=self.proj, check=True)
+        self.write("old.txt", "one\ntwo\n")
+        self.write(".gitignore", ".phases/\n")
+        subprocess.run(["git", "add", "-A"], cwd=self.proj, check=True)
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=self.proj, check=True)
+        proc = self.go([{"write": {"a.txt": "brand new line", "old.txt": "one\nTWO\n"}}], git=True)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        package = (self.proj / ".phases" / "review" / "phase-01-setup.diff").read_text(encoding="utf-8")
+        self.assertIn("+brand new line", package)                     # a new, untracked file, shown whole
+        self.assertIn("-two", package)                                # a changed file, as a diff
+        self.assertIn("+TWO", package)
+
+    def test_reviewer_gets_the_verifier_tools_and_its_own_model(self) -> None:
+        self.go()
+        args = self.review_args()
+        self.assertEqual(args[args.index("--model") + 1], "sonnet")
+        tools = args[args.index("--tools") + 1].split(",")
+        self.assertNotIn("Write", tools)
+        self.assertNotIn("Edit", tools)
+        self.assertNotIn("--dangerously-skip-permissions", args)
+        self.again()
+        self.go(None, "--review-model", "opus")
+        args = self.review_args(2)
+        self.assertEqual(args[args.index("--model") + 1], "opus")
+
+    # --- warn --------------------------------------------------------------
+    def test_warn_reports_findings_and_never_fails(self) -> None:
+        proc = self.go(review=[review(IMPORTANT, MINOR, NEEDS)])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 1, self.show(proc))
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+        report = proc.stdout.split("FINAL REPORT", 1)[1]
+        self.assertIn("Review findings (2)", report, self.show(proc))
+        self.assertIn("the error is swallowed", report)
+        kept = (self.proj / ".phases" / "reviews.md").read_text(encoding="utf-8")
+        self.assertIn("IMPORTANT a.txt:1 — the error is swallowed", kept)
+        self.assertIn("plan PLAN.md", kept)
+
+    # --- fix ---------------------------------------------------------------
+    def test_fix_sends_critical_and_important_to_one_fix_cycle(self) -> None:
+        proc = self.go([{"write": {"a.txt": "a"}}, {"write": {"a.txt": "a2"}}], "--review", "fix",
+                       review=[review(IMPORTANT, MINOR, NEEDS), review(APPROVED)])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 2, self.show(proc))
+        self.assertEqual(self.reviews(), 2, self.show(proc))
+        fix = self.prompt(2).split("Everything below is the original phase prompt", 1)[0]
+        self.assertIn("the error is swallowed", fix)
+        self.assertNotIn("name `x` says nothing", fix)                # minors only go to the report
+        self.assertIn("verify each finding", fix.lower())
+        self.assertIn("RALPH-RULING", fix)
+        self.assertRegex(fix, r"Attempt 1: failed at gate 4")
+        self.assertIn("the error is swallowed", self.review_prompt(2))   # the re-review checks it first
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+
+    def test_fix_re_reviews_once_then_only_reports(self) -> None:
+        proc = self.go([{"write": {"a.txt": "a"}}], "--review", "fix", review=[review(IMPORTANT, NEEDS)])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 2, self.show(proc))
+        self.assertEqual(self.reviews(), 2, self.show(proc))
+        self.assertIn("Review findings (1)", proc.stdout.split("FINAL REPORT", 1)[1], self.show(proc))
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+
+    def test_fix_leaves_minors_alone(self) -> None:
+        proc = self.go(None, "--review", "fix", review=[review(MINOR, APPROVED)])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 1, self.show(proc))
+        self.assertEqual(self.reviews(), 1)
+
+    def test_fix_on_the_last_attempt_only_reports(self) -> None:
+        red_red_green = [{"write": {"b.txt": "x"}}, {"write": {"c.txt": "x"}}, {"write": {"a.txt": "a"}}]
+        proc = self.go(red_red_green, "--review", "fix", review=[review(IMPORTANT, NEEDS)])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.calls_made(), 3, self.show(proc))
+        self.assertEqual(self.reviews(), 1, self.show(proc))
+
+    # --- robustness and cost -----------------------------------------------
+    def test_a_silent_reviewer_is_retried_once_then_the_phase_goes_on(self) -> None:
+        proc = self.go(review=[review("I looked at it.")])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.reviews(), 2, self.show(proc))
+        self.assertIn("no REVIEW-VERDICT", proc.stdout, self.show(proc))
+        self.assertEqual(self.progress(), ["phase-01-setup.md"])
+
+    def test_findings_tolerate_markdown_and_are_counted_once(self) -> None:
+        proc = self.go(review=[review(f"**{IMPORTANT}**", f"- {IMPORTANT}", f"`{NEEDS}`")])
+        self.assertIn("Review findings (1)", proc.stdout.split("FINAL REPORT", 1)[1], self.show(proc))
+
+    def test_the_review_costs_count_in_the_phase(self) -> None:
+        proc = self.go([{"write": {"a.txt": "a"}, "result": paid(0.5)}], review=[review(APPROVED, cost=0.25)])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertRegex(proc.stdout, r"COMPLETE \([^)]*\$0\.75", self.show(proc))
+        entry = json.loads((self.proj / ".phases" / "appetite.json").read_text(encoding="utf-8"))
+        (entries,) = entry["plans"].values()
+        self.assertAlmostEqual(entries["phase-01-setup.md"]["cost_usd"], 0.75)
+
+    def test_the_summary_labels_the_reviewer(self) -> None:
+        self.go(review=[review(IMPORTANT, NEEDS)])
+        out = subprocess.run([sys.executable, str(RALPH), "--summary"], cwd=self.proj, capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+                             env=dict(os.environ, PYTHONIOENCODING="utf-8")).stdout
+        self.assertIn("### Reviewer after attempt 1", out)
+        self.assertIn("1 implementation, 0 verifier and 1 reviewer session(s)", out)
+        self.assertIn("- REVIEW: IMPORTANT a.txt:1 — the error is swallowed", out)
+
+    def test_startup_names_the_review_mode_and_model(self) -> None:
+        proc = self.go()
+        self.assertIn("sonnet (gate 4 reviewer)", proc.stdout, self.show(proc))
+        self.assertRegex(proc.stdout, r"(?i)gate 4: warn", self.show(proc))
+
+
+class FinalReview(RalphCase):
+    """0.15.0: --final-review reviews the whole branch once the plan's last phase is done."""
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=self.proj, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def setUp(self) -> None:
+        super().setUp()
+        if shutil.which("git") is None:
+            self.skipTest("git not installed")
+        self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.write("PLAN.md", plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n",
+                                   "## Phase 2: More\n\n- [ ] Create `b.txt`\n"))
+        self.write(".gitignore", ".phases/\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.git("switch", "-q", "-c", "feature/x")
+        self.need("a.txt")
+
+    def reviews(self) -> int:
+        c = self.state / "review-count"
+        return int(c.read_text()) if c.exists() else 0
+
+    def go(self, *extra: str, review: list[dict] | None = None) -> subprocess.CompletedProcess:
+        calls = [{"write": {"a.txt": "a"}}, {"write": {"b.txt": "b"}}]
+        return self.run_ralph("PLAN.md", calls, *extra, git=True, review=review,
+                              env_extra={"RALPH_REVIEW": "off"})
+
+    def test_reviews_the_branch_after_the_last_phase(self) -> None:
+        final = "REVIEW: IMPORTANT b.txt:1 — b repeats a — two sources of truth"
+        proc = self.go("--final-review", review=[review(final, "REVIEW-DECLINED: performance — no load figures",
+                                                        NEEDS)])
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.reviews(), 1, self.show(proc))     # gate 4 is off: only the final review ran
+        prompt = (self.state / "review-1.txt").read_text(encoding="utf-8")
+        self.assertIn("Declined to judge", prompt)
+        package = (self.proj / ".phases" / "review" / "branch.diff").read_text(encoding="utf-8")
+        self.assertIn("feat: Phase 1: Setup", package)            # the commit list
+        self.assertIn("+b", package)
+        report = proc.stdout.split("FINAL REPORT", 1)[1]
+        self.assertIn("Final review", report, self.show(proc))
+        self.assertIn("two sources of truth", report)
+        self.assertIn("performance", report)
+
+    def test_not_while_phases_remain(self) -> None:
+        proc = self.go("--final-review", "--step")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.reviews(), 0, self.show(proc))
+
+    def test_off_by_default(self) -> None:
+        proc = self.go()
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.reviews(), 0, self.show(proc))
+
+    def test_needs_git(self) -> None:
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}, {"write": {"b.txt": "b"}}], "--final-review",
+                              env_extra={"RALPH_REVIEW": "off"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.reviews(), 0)
+        self.assertIn("--final-review needs git", proc.stdout, self.show(proc))
 
 
 if __name__ == "__main__":

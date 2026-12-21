@@ -24,7 +24,7 @@
   <p><strong>What you will find:</strong> the bc-harness in five minutes (chapter 1); the setup to do before the session (chapter 2); how to pick your track (chapter 3); the three tracks, step by step — a new project from scratch (4), a change to code that has never seen the harness (5), and a change to code that is already prepared, which is also where you go when you finish early (6); the routine for every phase and what to do when ralph stops (7); and a one-page cheat sheet (8).</p>
   <p><strong>Who it is for:</strong> developers who already use Claude Code, or have it installed and signed in, and want to try the bc-harness on a real piece of work in an afternoon.</p>
   <p><strong>How to use it:</strong> do chapter 2 before the session. On the day, read chapters 1 and 3, pick your track, and follow its chapter with Claude Code open beside it. The full process guide, <code>meta-harness-Tutorial.docx</code>, explains every step in depth; section references like (guide §6.2) point to it.</p>
-  <p><strong>Version:</strong> 1 (2026-11-30), for the bc-harness plugin 0.14.0 or later (Python edition).</p>
+  <p><strong>Version:</strong> 1 (2026-11-30), for the bc-harness plugin 0.15.0 or later (Python edition).</p>
 
   <h2 id="contents">Contents</h2>
   <ul class="links">
@@ -81,6 +81,7 @@
         <tr><td>G1</td><td>Did it write anything? A signal only: a phase that was already done changes nothing.</td></tr>
         <tr><td>G2</td><td>Does the project's test suite pass? ralph runs it itself, outside the agent's session.</td></tr>
         <tr><td>G3</td><td>Is each task really in the code? A second, independent session reads the code and gives every task <code>TASK &lt;n&gt;: DONE</code> or <code>INCOMPLETE — &lt;what is missing&gt;</code>. By default it runs whenever G0–G2 are not enough on their own, and always on a phase that failed in an earlier run (guide §6.1).</td></tr>
+        <tr><td>G4</td><td>Is the change well made? A reviewer session reads the phase's diff and reports problems by severity — critical, important, minor — with the file and line. By default it only reports them; with <code>--review fix</code> the critical and important ones get one fix cycle (0.15.0).</td></tr>
       </tbody>
     </table>
   </div>
@@ -284,6 +285,7 @@ python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md  
         <tr><td>Does the report match reality?</td><td>Read the end of the agent's reply as a lead, not a result; count and check the numbers it gives</td></tr>
         <tr><td>Do the plan's tests exist?</td><td>ralph checks the names (gate 2b)</td></tr>
         <tr><td>Did the agent decide what the plan didn't?</td><td>Read “Rulings the agent made” in the final report, or <code>.phases/rulings.md</code> (0.14.0): each says what it decided, why, and what it costs if wrong</td></tr>
+        <tr><td>Did the reviewer find something?</td><td>Read “Review findings” in the final report, or <code>.phases/reviews.md</code> (0.15.0). Check each against the code: a reviewer can be wrong</td></tr>
       </tbody>
     </table>
   </div>
@@ -305,6 +307,7 @@ python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md  
         <tr><td>“usage limit reached”</td><td>ralph waits for the reset and re-runs the same attempt; <code>--no-limit-wait</code> stops instead</td></tr>
         <tr><td>“gate 2 PASSED — red only on N test(s) that already failed”</td><td>Not a stop: those tests failed before the run (the gate 2 baseline). Fix them in a change of their own, not inside this phase</td></tr>
         <tr><td>“Gate 2 cannot run: pytest is not installed”</td><td>Run <code>/prepare</code> again and approve “Create environment”</td></tr>
+        <tr><td>“gate 4: NEEDS-FIXES”</td><td>Not a stop with <code>--review warn</code>, the default: the phase is accepted and the findings are in the final report. Fix the real ones, or run the phase with <code>--review fix</code></td></tr>
         <tr><td>“on branch main” (exit code 1, before phase 1)</td><td>Run <code>git switch -c &lt;feature-name&gt;</code> and start again; <code>--allow-main</code> runs on main anyway</td></tr>
       </tbody>
     </table>
@@ -351,6 +354,8 @@ python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md  
         <tr><td><code>--scope-check warn|deny|off</code></td><td>After each phase, warn about protected or out-of-area changes (warn, the default); deny also blocks the agent's edits of protected files such as <code>.env</code> while the sessions run (shell commands are not checked)</td></tr>
         <tr><td><code>--fix-model &lt;model&gt;</code></td><td>Run a phase's last attempt on another model, e.g. <code>--model sonnet --fix-model opus</code></td></tr>
         <tr><td><code>--allow-main</code></td><td>Run on <code>main</code> or <code>master</code> anyway (a real run stops there otherwise)</td></tr>
+        <tr><td><code>--review warn|fix|off</code></td><td>Gate 4, the code review: report the findings (warn, the default), give the critical and important ones one fix cycle (fix), or off</td></tr>
+        <tr><td><code>--final-review</code></td><td>After the plan's last phase, review the whole branch against main (git); reported only</td></tr>
         <tr><td><code>--progress tasks|tools|off</code></td><td>How much to show while a phase runs</td></tr>
       </tbody>
     </table>
@@ -366,7 +371,7 @@ python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md  
         <tr><td><code>.spec/features/&lt;slug&gt;/</code></td><td>One change: <code>SPEC.md</code>, <code>PLAN.md</code>, <code>PHASES.md</code> (tracks B and C)</td></tr>
         <tr><td><code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>docs/agents/</code></td><td>What every agent reads about the project; the environment block from <code>/prepare</code> lives in <code>AGENTS.md</code> or <code>CLAUDE.md</code></td></tr>
         <tr><td><code>.claude/</code></td><td>The project's test-runner subagent and format hook, from <code>/prepare</code></td></tr>
-        <tr><td><code>.phases/</code></td><td>ralph's working folder: split phases, prompts, logs, progress, the agent's rulings. ralph keeps it out of git (<code>.git/info/exclude</code>)</td></tr>
+        <tr><td><code>.phases/</code></td><td>ralph's working folder: split phases, prompts, logs, progress, the agent's rulings, the review findings. ralph keeps it out of git (<code>.git/info/exclude</code>)</td></tr>
       </tbody>
     </table>
   </div>

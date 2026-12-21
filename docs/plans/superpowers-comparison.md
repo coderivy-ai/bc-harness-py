@@ -1,7 +1,7 @@
 # superpowers vs bc-harness-py — gap analysis and addition plan
 
 Written 2026-12-21. Compared: `GitHub/superpowers/` (obra/superpowers 7.1.0, MIT, Jesse Vincent)
-and bc-harness-py 0.13.0. Status: **0.14.0 implemented (2026-12-21); 0.15.0 and 0.16.0 proposed**.
+and bc-harness-py 0.13.0. Status: **0.14.0 and 0.15.0 implemented (2026-12-21); 0.16.0 proposed**.
 Decisions taken for 0.14.0: the branch guard stops (not only warns); `--fix-model` applies to
 the last attempt only; the guard covers `main` and `master` only (not the remote's default branch).
 
@@ -87,6 +87,14 @@ first in `test_ralph_py.py`, bump both manifests, README "New in", tag, then the
    earlier RALPH-FIX lines), `FixModel` (last attempt gets `--model X`), `BranchGuard`.
 
 ### 0.15.0 — gate 4, code review (G1, G6, G11)
+
+**Implemented 2026-12-21**, as planned, with these choices: default `--review warn` (to revisit after a
+live run); in `fix` mode the review's fix cycle is one of the phase's three attempts, so it runs gates
+2-3 again before the re-review (rather than a separate cycle outside the attempt budget), and on the last
+attempt findings are only reported; the re-review reads the whole phase diff again with the earlier
+findings listed first; a reviewer with no verdict is retried once, then the phase goes on unreviewed;
+the reviewer reuses the verifier's tools and `--verify-access`. Findings: `.phases/reviews.md`.
+Tests `ReviewGate` (17) and `FinalReview` (4); the older tests run with `RALPH_REVIEW=off`.
 
 1. **Review package.** After gate 2/2b/3 pass, ralph writes `.phases/review/phase-N.diff`:
    commit list, `git diff --stat`, `git diff -U10` over the phase's own paths (the snapshot diff

@@ -44,7 +44,7 @@ Four slash commands inside Claude Code, and ralph, a Python script you start fro
 
 ## 11. ralph checks every phase with four gates (original slide 10)
 
-A red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts. G3 is new in 0.7: a second session reads the code and rules on every task. With --verify auto it runs whenever G0 to G2 are not enough on their own.
+A red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts. G3 is new in 0.7: a second session reads the code and rules on every task. With --verify auto it runs whenever G0 to G2 are not enough on their own. G4 is new in 0.15: a reviewer session reads the phase's diff and reports problems by severity. By default it only reports them (--review warn); --review fix gives the critical and important ones one fix cycle. The figure above still shows G0 to G3.
 
 ## 12. Before the session (original slide 11)
 
@@ -100,11 +100,11 @@ The routine everyone repeats, whatever the track.
 
 ## 25. Run, review, decide — every phase (original slide 24)
 
-Review takes about five minutes for a small phase. Read the agent's summary as a lead, not as a result. Since 0.14.0 the agent writes a RALPH-RULING line for every decision the plan left open (what, why, what it costs if wrong); the final report lists them and .phases/rulings.md keeps them all. They never fail a phase: check them here.
+Review takes about five minutes for a small phase. Read the agent's summary as a lead, not as a result. Since 0.14.0 the agent writes a RALPH-RULING line for every decision the plan left open (what, why, what it costs if wrong); the final report lists them and .phases/rulings.md keeps them all. They never fail a phase: check them here. Since 0.15.0 the final report also lists the review findings of gate 4 (.phases/reviews.md keeps them); a reviewer can be wrong, so check each against the code.
 
 ## 26. When ralph stops (original slide 25)
 
-Most stops are ralph asking you something, not a crash. Logs are in .phases/logs/<phase>.log, and the verifier's in .phases/logs/<phase>.verify-<n>.log. Not a stop: gate 2 PASSED, red only on tests that already failed before the run (the baseline, since 0.11.0); fix those in a change of their own. At APPETITE, a re-bet takes a new limit and the run goes on; it also works for the cost cap. On branch main (exit code 1): since 0.14.0 ralph refuses main and master; switch to a feature branch, or pass --allow-main.
+Most stops are ralph asking you something, not a crash. Logs are in .phases/logs/<phase>.log, and the verifier's in .phases/logs/<phase>.verify-<n>.log. Not a stop: gate 2 PASSED, red only on tests that already failed before the run (the baseline, since 0.11.0); fix those in a change of their own. At APPETITE, a re-bet takes a new limit and the run goes on; it also works for the cost cap. On branch main (exit code 1): since 0.14.0 ralph refuses main and master; switch to a feature branch, or pass --allow-main. gate 4: NEEDS-FIXES (0.15.0) is not a stop with the default --review warn: the phase is accepted and the findings are reported.
 
 ## 27. Where to fix what you find (original slide 26)
 
@@ -116,7 +116,7 @@ Commands are typed in Claude Code; ralph options go on the ralph command in its 
 
 ## 29. Cheat sheet: ralph options (original slide 27, part 2 of 2)
 
-Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. --fix-model (0.14.0) runs only a phase's last attempt on another model, e.g. --model sonnet --fix-model opus; every fix cycle is also told what the earlier attempts tried.
+Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. --fix-model (0.14.0) runs only a phase's last attempt on another model, e.g. --model sonnet --fix-model opus; every fix cycle is also told what the earlier attempts tried. --review fix (0.15.0) sends gate 4's critical and important findings to one fix cycle; --final-review reviews the whole branch after the last phase.
 
 ## 30. Pick your track and start (original slide 28)
 
