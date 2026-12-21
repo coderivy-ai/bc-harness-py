@@ -2405,5 +2405,80 @@ class FinalReview(RalphCase):
         self.assertIn("--final-review needs git", proc.stdout, self.show(proc))
 
 
+HEADER_PLAN = """# Phases: shop
+
+<!-- appetite: none -->
+<!-- no-go: a guest checkout -->
+
+### Global Constraints
+- Money is integer cents, never float.
+
+### Review Focus
+- A refund larger than the payment.
+
+## Phase 1: Setup
+
+- [ ] T01 — Create `a.txt`
+      Interfaces: Produces `a.txt` with one line
+      Acceptance criteria: `a.txt` exists
+"""
+
+
+class PlanHeader(RalphCase):
+    """0.16.0: the plan's Global Constraints reach every session; Review Focus and no-gos reach the reviewer."""
+
+    def go(self, text: str = HEADER_PLAN, review: bool = True) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", text)
+        self.need("a.txt")
+        env = {"RALPH_REVIEW": "" if review else "off"}
+        return self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], "--verify", "always", env_extra=env)
+
+    def section(self, prompt: str, heading: str) -> str:
+        """The text of one `## heading` section of a prompt ('' when absent)."""
+        if f"## {heading}" not in prompt:
+            return ""
+        return prompt.split(f"## {heading}", 1)[1].split("\n## ", 1)[0]
+
+    def test_constraints_reach_the_implementation_session(self) -> None:
+        proc = self.go(review=False)
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        constraints = self.section(self.prompt(1), "Global constraints")
+        self.assertIn("Money is integer cents", constraints, self.prompt(1))
+        self.assertNotIn("A refund larger than the payment", self.prompt(1))   # review focus is the reviewer's
+
+    def test_the_reviewer_gets_constraints_focus_and_no_gos(self) -> None:
+        proc = self.go()
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        review = (self.state / "review-1.txt").read_text(encoding="utf-8")
+        self.assertIn("Money is integer cents", self.section(review, "Global constraints"))
+        self.assertIn("A refund larger than the payment", self.section(review, "Review focus"))
+        self.assertIn("a guest checkout", review)
+
+    def test_a_plan_without_them_has_no_empty_sections(self) -> None:
+        self.go(ONE_PHASE)
+        self.assertNotIn("## Global constraints", self.prompt(1))
+        review = (self.state / "review-1.txt").read_text(encoding="utf-8")
+        self.assertNotIn("## Global constraints", review)
+        self.assertNotIn("## Review focus", review)
+
+    def test_level_two_sections_before_phase_1_count_too(self) -> None:
+        """/init:project-phases has `## Overview` before the phases: a `## Global Constraints` there is the plan's."""
+        text = HEADER_PLAN.replace("### Global Constraints", "## Global Constraints")
+        self.go(text, review=False)
+        self.assertIn("Money is integer cents", self.section(self.prompt(1), "Global constraints"))
+
+    def test_a_section_inside_a_phase_is_not_the_plans(self) -> None:
+        text = ONE_PHASE + "\n### Global Constraints\n- Only this phase.\n"
+        self.go(text, review=False)
+        self.assertEqual(self.section(self.prompt(1), "Global constraints"), "")
+        self.assertIn("Only this phase.", self.prompt(1))           # still in the phase body
+
+    def test_prompts_point_at_the_interfaces_lines(self) -> None:
+        self.go(review=False)
+        self.assertIn("Interfaces:", self.section(self.prompt(1), "Mandatory rules"))
+        verify = (self.state / "verify-1.txt").read_text(encoding="utf-8")
+        self.assertIn("Interfaces:", verify)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -179,6 +179,12 @@ report; the review's cost counts in the phase. --final-review (RALPH_FINAL_REVIE
 plan's last phase is done, one review of the whole branch against main/master, with a
 "declined to judge" list; its findings are only reported.
 
+New in 0.16.0. A plan may carry `### Global Constraints` and `### Review Focus` (or `##`)
+sections above its first phase, as /plan writes them into PHASES.md. ralph hands the
+constraints to every implementation session and fix cycle, and the constraints, the review
+focus and the plan's no-gos to the gate 4 reviewer. The phase prompt and the verifier point at
+each task's `Interfaces:` line (Consumes / Produces, exact signatures) as binding.
+
 Gates implemented here:
     0. the engine actually finished
     1. did the session write code? — recorded as a signal, never a verdict,
@@ -1485,7 +1491,8 @@ Rules:
   interpreter — never the global one). Installing into a global environment can
   break unrelated tooling on this machine.
 - Class, file and method names must follow EXACTLY what the phase describes —
-  later phases refer to them by name
+  later phases refer to them by name. A task's `Interfaces:` line gives the exact
+  signatures it consumes and produces: match them, or report a RALPH-RULING
 - Do not skip any item marked with [ ]
 - Items marked [-] were cut from scope by the developer: do not implement them
 - Test fixtures must create all their own dependencies, not assume prior state
@@ -1513,10 +1520,22 @@ rely on, do not stop to ask: decide, keep going, and write one standalone line:
 RALPH-RULING: <what you decided> — <why> — <cost if wrong>
 The developer reviews these after the phase; a departure you do not report is a decision
 made in secret. Work outside the phase is not a ruling: report it as RALPH-DISCOVERED.
-{scope}{no_gos}
+{scope}{constraints}{no_gos}
 ## Phase to implement
 {phase_body}
 """
+
+CONSTRAINTS_SECTION = """
+## Global constraints (the whole plan — every phase follows them)
+{text}
+"""
+
+REVIEW_PLAN_SECTIONS = {
+    "constraints": "\n## Global constraints (the whole plan) — a change that breaks one is a finding\n{text}\n",
+    "focus": "\n## Review focus — the failure modes the plan expects to bite; check each against this change\n"
+             "{text}\n",
+    "no_gos": "\n## No-gos — the plan rules these out; an implementation of one is a finding\n{text}\n",
+}
 
 NO_GOS_SECTION = """
 ## No-gos (excluded on purpose — never implement these, never report them again)
@@ -1557,13 +1576,47 @@ apply in full.
 """
 
 
+_PLAN_SECTION = re.compile(r"^#{2,3}\s+(Global Constraints|Review Focus)\s*$", re.IGNORECASE)
+_ANY_HEADING = re.compile(r"^#{1,6}\s")
+
+
+def plan_sections(input_file: Path) -> dict[str, str]:
+    """The plan's `Global Constraints` and `Review Focus` sections (0.16.0), read above its first phase.
+
+    Keys "constraints" and "focus"; a missing section is absent. A section ends at the next heading;
+    the same heading inside a phase belongs to that phase, not to the plan.
+    """
+    if not input_file.is_file():
+        return {}
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    in_fence = False
+    for line in _read_lines(input_file)[0]:
+        if FENCE.match(line):
+            in_fence = not in_fence
+        if not in_fence and PHASE_HEADING.match(line):
+            break
+        heading = None if in_fence else _PLAN_SECTION.match(line)
+        if heading:
+            current = found.setdefault("focus" if heading.group(1).lower() == "review focus" else "constraints", [])
+            continue
+        if not in_fence and _ANY_HEADING.match(line):
+            current = None
+            continue
+        if current is not None:
+            current.append(line)
+    return {key: "\n".join(lines).strip() for key, lines in found.items() if "\n".join(lines).strip()}
+
+
 def phase_prompt(phase: Phase, input_file: Path) -> str:
     no_gos = read_no_gos(input_file)
+    constraints = plan_sections(input_file).get("constraints", "")
     return PROMPT_TEMPLATE.format(
         input_file=input_file.as_posix(),
         phase_body=phase.path.read_text(encoding="utf-8"),
         scope=scope_prompt(phase, input_file),
         no_gos=NO_GOS_SECTION.format(items="\n".join(f"- {n}" for n in no_gos)) if no_gos else "",
+        constraints=CONSTRAINTS_SECTION.format(text=constraints) if constraints else "",
     )
 
 
@@ -3375,6 +3428,8 @@ is implemented.
 - When in doubt, INCOMPLETE — and say exactly what is missing.
 - A task already marked [x] in the plan is a claim that it was done earlier:
   verify it like any other.
+- A task's `Interfaces:` line is part of it: a signature it Produces that the code
+  does not have, or has with other names or types => INCOMPLETE.
 - Behaviour you cannot observe by reading (e.g. "the suite passes") is judged
   from the gate 2 result above together with the tests that exist.
 
@@ -3542,7 +3597,7 @@ every task is in the code. Your job is different: judge the QUALITY of the chang
   Read the files themselves too wherever the diff is not enough.
 - The phase text at the end of this prompt: what was asked.
 - The project's conventions: CLAUDE.md and AGENTS.md, if they exist.
-{rulings}{earlier}
+{plan_context}{rulings}{earlier}
 ## What to look for
 - Correctness the tests do not cover: edge cases, error paths, wrong conditions,
   off-by-one, resources never closed, state shared by accident.
@@ -3752,9 +3807,19 @@ def gate4(
         log("  gate 4 skipped — the phase changed no files, so there is nothing to review")
         return []
     package = write_review_package(phase.path.stem, phase.title, paths, use_git)
+    sections = plan_sections(input_file)
+    no_gos = read_no_gos(input_file)
+    plan_context = "".join(
+        REVIEW_PLAN_SECTIONS[key].format(text=text) for key, text in (
+            ("constraints", sections.get("constraints", "")),
+            ("focus", sections.get("focus", "")),
+            ("no_gos", "\n".join(f"- {n}" for n in no_gos)),
+        ) if text
+    )
     prompt = REVIEW_TEMPLATE.format(
         access=VERIFY_ACCESS_TEXT[VERIFY_ACCESS],
         package=package.as_posix(),
+        plan_context=plan_context,
         rulings=REVIEW_RULINGS.format(items="\n".join(f"- {r}" for r in rulings)) if rulings else "",
         earlier=REVIEW_EARLIER.format(items="\n".join(f"- {s} {t}" for s, t in earlier)) if earlier else "",
         phase_body=phase.path.read_text(encoding="utf-8"),

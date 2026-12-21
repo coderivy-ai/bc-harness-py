@@ -57,7 +57,7 @@
     <p class="eyebrow">Hands-on workshop · bc-harness-py</p>
     <h1 class="cover-title">bc-harness<br>Workshop</h1>
     <p class="lead">Bring an idea. Pick a track. Build it phase by phase.</p>
-    <p class="note">bc-harness plugin 0.15.0 · handout: bc-harness-Workshop-Guide.docx</p>
+    <p class="note">bc-harness plugin 0.16.0 · handout: bc-harness-Workshop-Guide.docx</p>
   </div>
 </section>
 
@@ -175,14 +175,14 @@
 
 <!-- 10 · original slide 9 -->
 <section class="slide">
-  <!-- notes: Four slash commands inside Claude Code, and ralph, a Python script you start from a terminal. -->
+  <!-- notes: Four slash commands inside Claude Code, and ralph, a Python script you start from a terminal. Since 0.16.0 /plan also offers 2-3 approaches with their trade-offs and asks for goals, non-goals and anti-goals; each task gets an Interfaces line with exact signatures, and PHASES.md lists the Global Constraints and Review Focus that ralph hands to its sessions and its reviewer. -->
   <p class="eyebrow">Chapter 1 · The pieces</p>
   <h2 class="title">Five pieces you will use</h2>
   <div class="content">
     <table class="ci-table">
       <tr><th class="idx">#</th><th style="width:400px">Piece</th><th style="width:470px">Writes</th><th>What it does</th></tr>
       <tr><td class="idx">1</td><td><span class="link">/init</span></td><td><span class="link">.spec/init/</span></td><td>Interviews you about a new project; derives stories, schema and a phase plan</td></tr>
-      <tr><td class="idx">2</td><td><span class="link">/plan "&lt;change&gt;"</span></td><td><span class="link">.spec/features/&lt;slug&gt;/</span></td><td>Turns one change into a formal spec and a phase plan — never code</td></tr>
+      <tr><td class="idx">2</td><td><span class="link">/plan "&lt;change&gt;"</span></td><td><span class="link">.spec/features/&lt;slug&gt;/</span></td><td>You pick an approach and its non-goals; it writes a spec and a phase plan — never code</td></tr>
       <tr><td class="idx">3</td><td><span class="link">/ai-context</span></td><td><span class="link">AGENTS.md · docs/agents/</span></td><td>Reads the code as it is and documents it for the agents (needs git)</td></tr>
       <tr><td class="idx">4</td><td><span class="link">/prepare</span></td><td><span class="link">.venv · .claude/</span></td><td>Audits the repo; with your approval sets up environment, tests, tooling; dry-runs the plan</td></tr>
       <tr><td class="idx">5</td><td><span class="link">ralph.py</span></td><td>the code</td><td>Runs the plan: one phase per fresh session, gates, fix cycles</td></tr>
@@ -383,7 +383,7 @@
       <tr><td class="idx">1</td><td><span class="link">git switch -c workshop/&lt;change&gt;</span></td><td>from a clean tree; <span class="link">.venv/</span> in <span class="link">.gitignore</span></td></tr>
       <tr><td class="idx">2</td><td><span class="link">/bc-harness-py:ai-context</span></td><td>documents the code (<span class="link">--adopt</span> keeps a hand-written CLAUDE.md)</td></tr>
       <tr><td class="idx">3</td><td><span class="link">/bc-harness-py:prepare</span></td><td>15 checks; approve fixes; do the manual actions</td></tr>
-      <tr><td class="idx">4</td><td><span class="link">/bc-harness-py:plan "&lt;your change&gt;"</span></td><td>criteria, appetite, spec, questions, phases</td></tr>
+      <tr><td class="idx">4</td><td><span class="link">/bc-harness-py:plan "&lt;your change&gt;"</span></td><td>criteria, approach, appetite, spec, questions, phases</td></tr>
       <tr><td class="idx">5</td><td><span class="link">/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>validates and dry-runs; copy the ralph command</td></tr>
       <tr><td class="idx">6</td><td><span class="link">python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>one phase per run, with your review</td></tr>
       <tr><td class="idx">7</td><td><span class="link">/bc-harness-py:ai-context</span></td><td>refreshes the docs; review <span class="link">git diff</span></td></tr>
@@ -394,13 +394,13 @@
 
 <!-- 23 · original slide 22 -->
 <section class="slide">
-  <!-- notes: Only the plan is new. Pass --plan to /prepare: without it, /prepare picks the project's /init plan first. Hand-written notes in generated docs survive /ai-context inside <manual> … </manual> blocks. -->
+  <!-- notes: Only the plan is new. Pass --plan to /prepare: without it, /prepare picks the project's /init plan first. Hand-written notes in generated docs survive /ai-context inside <manual> … </manual> blocks. Since 0.16.0 /plan also offers 2-3 approaches with their trade-offs and asks for goals, non-goals and anti-goals; each task gets an Interfaces line with exact signatures, and PHASES.md lists the Global Constraints and Review Focus that ralph hands to its sessions and its reviewer. -->
   <p class="eyebrow">Chapter 4 · Track C</p>
   <h2 class="title">Track C — a change to prepared code</h2>
   <div class="content">
     <table class="ci-table">
       <tr><th class="idx">#</th><th style="width:960px">Step</th><th>Notes</th></tr>
-      <tr><td class="idx">1</td><td><span class="link">/bc-harness-py:plan "&lt;your change&gt;"</span></td><td>criteria, appetite, spec, questions, phases</td></tr>
+      <tr><td class="idx">1</td><td><span class="link">/bc-harness-py:plan "&lt;your change&gt;"</span></td><td>criteria, approach, appetite, spec, questions, phases</td></tr>
       <tr><td class="idx">2</td><td><span class="link">/bc-harness-py:prepare --plan .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>validates and dry-runs — pass <span class="link">--plan</span>!</td></tr>
       <tr><td class="idx">3</td><td><span class="link">python "&lt;ralph.py&gt;" --step --input .spec/features/&lt;slug&gt;/PHASES.md</span></td><td>one phase per run, with your review</td></tr>
       <tr><td class="idx">4</td><td><span class="link">/bc-harness-py:ai-context</span></td><td>refreshes the docs</td></tr>

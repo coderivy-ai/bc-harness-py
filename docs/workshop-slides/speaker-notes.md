@@ -40,7 +40,7 @@ Three places. In Claude Code, the plugin: four commands are routers that ask you
 
 ## 10. Five pieces you will use (original slide 9)
 
-Four slash commands inside Claude Code, and ralph, a Python script you start from a terminal.
+Four slash commands inside Claude Code, and ralph, a Python script you start from a terminal. Since 0.16.0 /plan also offers 2-3 approaches with their trade-offs and asks for goals, non-goals and anti-goals; each task gets an Interfaces line with exact signatures, and PHASES.md lists the Global Constraints and Review Focus that ralph hands to its sessions and its reviewer.
 
 ## 11. ralph checks every phase with four gates (original slide 10)
 
@@ -92,7 +92,7 @@ Before the agents can change real code safely it needs documentation the agents 
 
 ## 23. Track C — a change to prepared code (original slide 22)
 
-Only the plan is new. Pass --plan to /prepare: without it, /prepare picks the project's /init plan first. Hand-written notes in generated docs survive /ai-context inside <manual> … </manual> blocks.
+Only the plan is new. Pass --plan to /prepare: without it, /prepare picks the project's /init plan first. Hand-written notes in generated docs survive /ai-context inside <manual> … </manual> blocks. Since 0.16.0 /plan also offers 2-3 approaches with their trade-offs and asks for goals, non-goals and anti-goals; each task gets an Interfaces line with exact signatures, and PHASES.md lists the Global Constraints and Review Focus that ralph hands to its sessions and its reviewer.
 
 ## 24. Every phase (original slide 23)
 

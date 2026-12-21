@@ -1,7 +1,7 @@
 # superpowers vs bc-harness-py — gap analysis and addition plan
 
 Written 2026-12-21. Compared: `GitHub/superpowers/` (obra/superpowers 7.1.0, MIT, Jesse Vincent)
-and bc-harness-py 0.13.0. Status: **0.14.0 and 0.15.0 implemented (2026-12-21); 0.16.0 proposed**.
+and bc-harness-py 0.13.0. Status: **0.14.0, 0.15.0 and 0.16.0 implemented (2026-12-21)**; the worktree guide (G9) and the deferred items remain.
 Decisions taken for 0.14.0: the branch guard stops (not only warns); `--fix-model` applies to
 the last attempt only; the guard covers `main` and `master` only (not the remote's default branch).
 
@@ -119,6 +119,15 @@ Tests `ReviewGate` (17) and `FinalReview` (4); the older tests run with `RALPH_R
    fake claude extended to emit REVIEW lines.
 
 ### 0.16.0 — better plans (G7, G8)
+
+**Implemented 2026-12-21**, as planned, with these choices: the router drafts the approaches and the three
+lists at the §3 checkpoint (as it drafts ACs) and the specifier records them in SPEC.md (`## Approaches`,
+`## Goals and non-goals`); anti-goals become Global Constraints; PHASES.md carries `### Global Constraints`
+and `### Review Focus` above Phase 1 (level 3, since only `## Phase N:` is allowed at level 2), and ralph
+reads them there (`plan_sections`, also `##` for `/init:project-phases`, whose Overview gets both sections
+and whose tasks get an optional `**Interfaces:**` line); constraints go to every implementation prompt,
+constraints + focus + no-gos to the gate 4 reviewer; the verifier treats a missing Produces signature as
+INCOMPLETE. Tests `PlanHeader` (6).
 
 1. **Approaches (G8).** `/plan` step 3 checkpoint adds: 2–3 approaches with trade-offs and a
    recommendation (asked in the same question batch), and goals / non-goals / anti-goals.

@@ -86,6 +86,17 @@ The developer may decide differently for this feature than the profile does (e.g
 
 Persist `layers` in pipeline context: each touched layer with its decision (`in` / `not now` / `n/a`), its AC ids or its reason, and its source (`profile` or `developer`).
 
+## Approaches and non-goals
+
+A plan built on the first idea that came up hides the choice that shaped it; a scope with no stated edges grows during the build. Before anything is specified, the developer sees the alternatives and draws the edges — the same way you draft ACs for them to confirm, you draft these:
+
+- **Approaches** — 2–3 genuinely different ways to build the feature (where it lives, what it reuses, sync vs async, a new table vs a column…), each with how, its main trade-off, and what it costs later; recommend one and say why. Ground them in the probe batch (architecture docs, existing code), never in generic patterns. A `light` feature with one sensible way presents that one and says why there is no real alternative.
+- **Goals** — what success looks like, in the developer's terms (usually the confirmed ACs, summarised).
+- **Non-goals** — what this feature deliberately does **not** do, even though someone might expect it (e.g. "no guest checkout", "no bulk import"). Each becomes a `<!-- no-go: … -->` line in PHASES.md, so ralph tells every session never to build it.
+- **Anti-goals** — what the solution must **not become** while delivering the goals (e.g. "no new runtime dependency", "no change to the public API"). They become Global Constraints in the plan, which ralph hands to every session and to its reviewer.
+
+The chosen approach, the rejected ones with why, and the three lists are written into SPEC.md by the specifier — the record of why the plan looks the way it does.
+
 ## Flow
 
 ### 1 — Normalize input + pre-fetch
@@ -120,6 +131,8 @@ In the same batch, present the **production layers** the feature touches — one
 
 Also in the same batch, ask for the **appetite** (AskUserQuestion): the tier default (state its values), a custom budget, or **no budget** (`none`). An existing PHASES.md that already records an appetite answers this — do not re-ask. Persist the answer as `appetite` in pipeline context.
 
+Also in the same batch, the **approach** and the **edges of the feature** (see Approaches and non-goals): present 2–3 ways to build it — each with one line on how, its main trade-off, and what it costs later — with your recommendation and why; and the drafted goals, non-goals and anti-goals. The developer picks an approach (or names another) and confirms or edits the three lists. Persist `approach` (the chosen one with its reason, and each rejected one with why) and `goals[]`, `non_goals[]`, `anti_goals[]` in pipeline context. A re-plan with an existing SPEC.md that already records them reuses them — do not re-ask.
+
 ### 4 — Architecture gate
 
 1. `AGENTS.md` or `docs/agents/` present → architecture references = those paths (prefer `architecture.md` + `domain_rules.md`).
@@ -128,7 +141,7 @@ Also in the same batch, ask for the **appetite** (AskUserQuestion): the tier def
 
 ### 5 — Delegate to `specifier`
 
-**Input** (paths + short prose, see Handoff budget): confirmed summary + ACs (layer ACs tagged `Lnn`), `layers` (touched layer → decision → AC ids or reason), `slug`, `tier`, architecture reference paths (or `missing` flag), init chain paths that exist, description file path when the input was a file.
+**Input** (paths + short prose, see Handoff budget): confirmed summary + ACs (layer ACs tagged `Lnn`), `layers` (touched layer → decision → AC ids or reason), `approach` (chosen + rejected, with why), `goals`, `non_goals`, `anti_goals`, `slug`, `tier`, architecture reference paths (or `missing` flag), init chain paths that exist, description file path when the input was a file. When the approaches and lists are long, write them to `.spec/features/[slug]/.handoff/approach.md` and pass the path.
 
 **Verify on disk** (yourself, Bash):
 
@@ -137,6 +150,8 @@ test -f .spec/features/[slug]/SPEC.md
 head -1 .spec/features/[slug]/SPEC.md | grep -q '^# SPEC:'
 grep -q '^## RIGID' .spec/features/[slug]/SPEC.md
 grep -q '^## TO BE' .spec/features/[slug]/SPEC.md
+grep -q '^## Approaches' .spec/features/[slug]/SPEC.md
+grep -q '^## Goals and non-goals' .spec/features/[slug]/SPEC.md
 # only when the feature touches layers: the layer table exists, and every layer it keeps `in` has a tagged requirement
 grep -q '^### Production Layers' .spec/features/[slug]/SPEC.md
 for l in <in-layer ids>; do grep -Eq "^- (RF|UI|RNF)-[0-9]+ \([^)]*\b$l\b[^)]*\)" .spec/features/[slug]/SPEC.md || echo "layer without a requirement: $l"; done
@@ -158,7 +173,7 @@ Verify after resolve: `grep -c '\[NEEDS CLARIFICATION\]'` — remaining markers 
 
 ### 7 — Delegate to `planner`
 
-**Input**: SPEC.md path, architecture reference paths (or `missing` flag), `tier`, init chain paths that exist, `layers` (the `in` layer ids), `appetite` (`none` or the `phases=`/`agent-minutes=` values), and the existing PHASES.md path when re-planning (its recorded decisions are carried over).
+**Input**: SPEC.md path, architecture reference paths (or `missing` flag), `tier`, init chain paths that exist, `layers` (the `in` layer ids), `appetite` (`none` or the `phases=`/`agent-minutes=` values), and the existing PHASES.md path when re-planning (its recorded decisions are carried over). The approach, non-goals and anti-goals reach the planner through SPEC.md — do not pass them again.
 
 **`appetite_exceeded`** returned instead of artifacts → present the planner's needed phase count, the budget, and its cut candidates; ask the developer (AskUserQuestion): hammer the scope (back to §3 with fewer/deferred ACs), split the feature, or re-bet (new values + a mandatory reason, passed to the planner as an `appetite-override`). Re-delegate with the answer. Never raise the budget yourself.
 
@@ -185,11 +200,21 @@ A=$(grep -E '^<!-- appetite(-override)?: ' "$P" | grep -oE 'phases=[0-9]+' | tai
 # every layer this feature keeps `in` is realised by >= 1 task (PLAN `**Layers**:` line, PHASES `Camadas:` line)
 for l in <in-layer ids>; do grep -Eq "Layers\*\*: .*\b$l\b" .spec/features/[slug]/PLAN.md || echo "layer without a task: $l"; grep -Eq "Camadas: .*\b$l\b" .spec/features/[slug]/PHASES.md || echo "layer missing from PHASES: $l"; done
 [ -z "$A" ] || [ "$(awk '/^## Phase [0-9]+: /{if(p&&(!t||l))n++;p=1;t=0;l=0;next} /^- \[/{t=1} /^- \[[ xX]\]/{l=1} END{if(p&&(!t||l))n++;print n+0}' "$P")" -le "$A" ]
+# the plan-wide sections: in PLAN.md, and in PHASES.md above Phase 1 (ralph hands them to every session and to its reviewer)
+grep -q '^## Global Constraints' .spec/features/[slug]/PLAN.md
+grep -q '^## Review Focus' .spec/features/[slug]/PLAN.md
+sed '/^## Phase [0-9]*: /,$d' "$P" | grep -q '^### Global Constraints'
+sed '/^## Phase [0-9]*: /,$d' "$P" | grep -q '^### Review Focus'
+# every non-goal is a no-go line in PHASES.md (count of non_goals[] from §3)
+[ "$(grep -cE '^<!-- no-go: ' "$P")" -ge <number of non-goals> ]
+# standard / complete: every task has its Interfaces (PLAN `**Interfaces**:`, PHASES `Interfaces:`)
+[ "$(grep -c '^- \*\*Interfaces\*\*:' .spec/features/[slug]/PLAN.md)" -eq "$(grep -Ec '^### T[0-9]+' .spec/features/[slug]/PLAN.md)" ]
+[ "$(grep -cE '^ +Interfaces: ' "$P")" -eq "$(grep -cE '^- \[[ -]\]' "$P")" ]
 ```
 
-When the planner reports contracts emitted, also `test -f` each reported contract path.
+Skip the two Interfaces checks on a `light` plan (Interfaces only where a task produces or uses a new signature). When the planner reports contracts emitted, also `test -f` each reported contract path.
 
-**Human checkpoint** — present task count, phases, risks, and contract paths when emitted; developer confirms the decomposition before closing.
+**Human checkpoint** — present task count, phases, risks, the **Review Focus** items and the **Global Constraints**, and contract paths when emitted; developer confirms the decomposition before closing. The planner's self-review findings (see its report) are shown too, when it fixed something.
 
 ### 8 — Summary
 
@@ -203,6 +228,8 @@ Emit one table:
 | contract files | `created` / `skipped (light tier / no Contracts)` |
 | appetite | `phases=<N> agent-minutes=<M>` (active phases / budget) / `none` |
 | production layers | `in`: <ids> · not now / n/a: <ids> · source: profile / developer |
+| approach | the chosen one · rejected: <names> |
+| non-goals / anti-goals | `<N>` no-go lines · `<M>` global constraints |
 
 Closing lines: unresolved markers count (when > 0), then the execution handoff — this command never implements. Print the two next commands, ready to copy, with real paths (never a placeholder, never `./ralph.sh`, which the plugin does not install in projects):
 
@@ -230,6 +257,7 @@ Say that the path names the plugin version, so after a plugin update the command
 - Scope grows mid-planning → stop, propose splitting into smaller features and re-running `/plan` per slice.
 - **Production layers are decided, never skipped** — every touched layer ends `in` (with an AC), `not now` or `n/a` (with a reason). The pipeline never edits the init chain's Operational Profile.
 - **The appetite is the developer's bet** — optional (`none` is a valid answer), never raised by the pipeline; a re-bet is always an `appetite-override` line with the developer's reason.
+- **The approach is chosen, never assumed** — the developer sees the alternatives and picks one before the SPEC is written; non-goals and anti-goals are the developer's edges, never dropped by a later step.
 - Architecture references loaded → SPEC.md and PLAN.md MUST name those files and the concrete layering/delegation rules they impose. None available → warning, never silent.
 - **No git writes** — the developer reviews with `git diff` and commits manually.
 - **No secrets** — never read `.env` or equivalents.

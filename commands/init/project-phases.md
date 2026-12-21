@@ -172,6 +172,8 @@ The self-checks in step 5 enforce this format mechanically.
 - **Frontend-only tasks** (building a screen/component with no business logic) **do not require tests**, but **must** have acceptance criteria that can be validated (matches design reference, renders required elements/states, responsive/interaction behavior), plus a **Design ref** pointing at the relevant `.spec/init/design/` artifact.
 - Keep every task traceable to a story (`US-x.y`), a schema table, a workflow, or a design artifact. No invented scope.
 - A task that realises a production layer carries a `**Layers:**` line (`  - **Layers:** L07, L08`) next to its `**Traces:**`; the ids come from the stories it traces.
+- A task that creates code a later task uses, or uses code an earlier task created, carries an `**Interfaces:**` line: `Consumes` and `Produces`, each with the **exact signature** — function or method with parameter and return types, class with its public methods, endpoint with method, path and body, table with its columns. A Consumes from an earlier task copies that task's Produces character for character. Each phase runs in a fresh agent session that sees only its own text: this line is how a later phase knows exactly what an earlier one built, and ralph's verifier marks a task incomplete when the code lacks a signature it Produces.
+- Rules every phase must follow — from the description's **Constraints** and the Operational Profile (money as integer cents, every query through the repository layer, no new runtime dependency) — go once in `### Global Constraints` under the Overview, not repeated in each task. The 2–5 failure modes most likely to bite that the tests will not cover go in `### Review Focus`. ralph reads both from above Phase 1: the constraints reach every session, both reach its code reviewer.
 
 ### 4. Write the document
 
@@ -193,6 +195,14 @@ Write to `.spec/init/project-phases.md` (create the `.spec/init/` directories if
 - Phases and sub-phases are numbered (`Phase 1`, `Phase 5.3`) for reference by AI agents.
 - Business-logic tasks list the **feature tests** to generate; frontend-only tasks list validatable **acceptance criteria** and a **Design ref**.
 
+### Global Constraints
+
+- <a rule every phase obeys, checkable against code — from the description's Constraints or the Operational Profile>
+
+### Review Focus
+
+- <a failure mode likely to bite that the tests will not cover>
+
 ---
 
 ## Phase 1: <Foundation — Name>
@@ -209,6 +219,7 @@ Write to `.spec/init/project-phases.md` (create the `.spec/init/` directories if
   - **Design ref:** <path under .spec/init/design/> *(only for screen/component tasks)*
   - **Traces:** <US-x.y / table / workflow>
   - **Layers:** <Lnn, Lnn> *(only for tasks that realise a production layer)*
+  - **Interfaces:** Consumes <exact signature, with where it comes from> · Produces <exact signature> *(only for tasks that create or use code another task relies on)*
 
 - [x] **Task:** <already implemented in the codebase>
   - ...
