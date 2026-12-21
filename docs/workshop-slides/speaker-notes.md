@@ -44,7 +44,7 @@ Four slash commands inside Claude Code, and ralph, a Python script you start fro
 
 ## 11. ralph checks every phase with four gates (original slide 10)
 
-A red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts. G3 is new in 0.7: a second session reads the code and rules on every task. With --verify auto it runs whenever G0 to G2 are not enough on their own. G4 is new in 0.15: a reviewer session reads the phase's diff and reports problems by severity. By default it only reports them (--review warn); --review fix gives the critical and important ones one fix cycle. The figure above still shows G0 to G3.
+A red gate starts a fix cycle: a new session gets the phase and the real failure, up to three attempts. G3 is new in 0.7: a second session reads the code and rules on every task. With --verify auto it runs whenever G0 to G2 are not enough on their own. G4 is new in 0.15: a reviewer session reads the phase's diff and reports problems by severity. By default it only reports them (--review warn); --review fix gives the critical and important ones one fix cycle.
 
 ## 12. Before the session (original slide 11)
 
