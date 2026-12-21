@@ -167,6 +167,9 @@ class RalphCase(unittest.TestCase):
             MOCK_STATE=str(self.state),
             MOCK_CALLS=str(calls_file),
             PYTHONIOENCODING="utf-8",
+            # The test repos start on main or master: the 0.14.0 branch guard would stop
+            # every git test. BranchGuard clears this to test the guard itself.
+            RALPH_ALLOW_MAIN="1",
         )
         env.update(env_extra or {})
         env.pop("CLAUDECODE", None)
@@ -1932,6 +1935,195 @@ class UsageFormat(unittest.TestCase):
         text, usage = self.ralph.parse_json_reply("OPTION 1: plan it\n")
         self.assertEqual(text, "OPTION 1: plan it\n")
         self.assertIsNone(usage)
+
+
+class Rulings(RalphCase):
+    """0.14.0: RALPH-RULING lines — the agent's departures from the plan — are collected and reported."""
+
+    R1 = "RALPH-RULING: named the class Gadget — the plan's Widget clashes with widget.py — a rename later"
+    R2 = "RALPH-RULING: kept the timeout at 30s — the spec gives none — slow queries fail"
+
+    def rulings(self) -> str:
+        return (self.proj / ".phases" / "rulings.md").read_text(encoding="utf-8")
+
+    def run_one(self) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", ONE_PHASE)
+        self.need("a.txt")
+        return self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}, "say": [self.R1],
+                                           "result": reply("done", self.R1, self.R2)}])
+
+    def test_the_prompt_asks_for_rulings(self) -> None:
+        self.run_one()
+        self.assertIn("RALPH-RULING:", self.prompt(1))
+        self.assertIn("cost if wrong", self.prompt(1))
+
+    def test_rulings_are_recorded_once_with_phase_and_plan(self) -> None:
+        proc = self.run_one()
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        text = self.rulings()
+        self.assertEqual(text.count("named the class Gadget"), 1, text)   # said mid-session and in the reply
+        self.assertIn("kept the timeout at 30s", text)
+        self.assertRegex(text, r"named the class Gadget .* — in Phase 1: Setup · plan PLAN\.md on ")
+
+    def test_rulings_are_shown_live_and_in_the_final_report(self) -> None:
+        proc = self.run_one()
+        self.assertIn("ruling: named the class Gadget", proc.stdout, self.show(proc))
+        report = proc.stdout.split("FINAL REPORT", 1)[1]
+        self.assertIn("Rulings the agent made (2)", report, self.show(proc))
+        self.assertIn("kept the timeout at 30s", report)
+
+    def test_rulings_survive_a_new_run(self) -> None:
+        self.run_one()
+        self.write("PLAN2.md", plan("## Phase 1: More\n\n- [ ] Create `b.txt`\n"))
+        self.need("b.txt")
+        self.run_ralph("PLAN2.md", [{"write": {"b.txt": "b"}}])
+        self.assertIn("named the class Gadget", self.rulings())
+
+    def test_summary_lists_rulings(self) -> None:
+        self.run_one()
+        proc = subprocess.run(
+            [sys.executable, str(RALPH), "--summary"], cwd=self.proj, capture_output=True, check=False,
+            text=True, encoding="utf-8", errors="replace", timeout=60,
+            env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+        )
+        self.assertEqual(proc.stdout.count("- RALPH-RULING: named the class Gadget"), 1, proc.stdout)
+        self.assertIn("- RALPH-RULING: kept the timeout at 30s", proc.stdout)
+
+
+class FixMemory(RalphCase):
+    """0.14.0: a fix cycle is told what every earlier attempt tried, and how to debug."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        self.proc = self.run_ralph("PLAN.md", [
+            {"write": {"b.txt": "x"}},                                             # red
+            {"write": {"c.txt": "x"}, "say": ["RALPH-FIX: create the missing file under src/"]},   # still red
+            {"write": {"a.txt": "a"}},
+        ])
+
+    def test_all_three_attempts_ran(self) -> None:
+        self.assertEqual(self.calls_made(), 3, self.show(self.proc))
+        self.assertEqual(self.proc.returncode, 0, self.show(self.proc))
+
+    def test_second_attempt_knows_the_first(self) -> None:
+        retry = self.prompt(2).split("Everything below is the original phase prompt", 1)[0]
+        self.assertIn("What earlier attempts of this phase tried", retry)
+        self.assertRegex(retry, r"Attempt 1: failed at gate 2")
+
+    def test_third_attempt_knows_both_and_their_fixes(self) -> None:
+        retry = self.prompt(3).split("Everything below is the original phase prompt", 1)[0]
+        self.assertRegex(retry, r"Attempt 1: failed at gate 2")
+        self.assertRegex(retry, r"Attempt 2: failed at gate 2")
+        self.assertIn("create the missing file under src/", retry)
+        self.assertIn("do not repeat", retry.lower())
+
+    def test_retry_has_root_cause_rules(self) -> None:
+        retry = self.prompt(2).split("Everything below is the original phase prompt", 1)[0]
+        self.assertIn("root cause", retry.lower())
+        self.assertIn("one change at a time", retry.lower())
+
+    def test_first_prompt_asks_for_tests_first(self) -> None:
+        self.assertIn("before the code that makes it pass", self.prompt(1))
+
+
+class FixModel(RalphCase):
+    """0.14.0: --fix-model / RALPH_FIX_MODEL runs the last attempt of a phase on another model."""
+
+    PLAN = plan("## Phase 1: Setup\n\n- [ ] Create `a.txt`\n")
+
+    def model_of(self, n: int) -> str | None:
+        a = json.loads((self.state / f"impl-args-{n}.json").read_text())
+        return a[a.index("--model") + 1] if "--model" in a else None
+
+    def run_one(self, *extra: str, env_extra: dict | None = None) -> subprocess.CompletedProcess:
+        self.write("PLAN.md", self.PLAN)
+        self.need("a.txt")
+        env = {"RALPH_MODEL": "", "RALPH_FIX_MODEL": "", **(env_extra or {})}
+        red_red_green = [{"write": {"b.txt": "x"}}, {"write": {"c.txt": "x"}}, {"write": {"a.txt": "a"}}]
+        return self.run_ralph("PLAN.md", red_red_green, *extra, env_extra=env)
+
+    def test_only_the_last_attempt_gets_the_fix_model(self) -> None:
+        proc = self.run_one("--model", "sonnet", "--fix-model", "opus")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual([self.model_of(n) for n in (1, 2, 3)], ["sonnet", "sonnet", "opus"])
+        self.assertIn("opus (last fix attempt)", proc.stdout)
+
+    def test_env_sets_it(self) -> None:
+        proc = self.run_one(env_extra={"RALPH_FIX_MODEL": "opus"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual([self.model_of(n) for n in (1, 2, 3)], [None, None, "opus"])
+
+    def test_without_it_every_attempt_uses_the_model(self) -> None:
+        proc = self.run_one("--model", "sonnet")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual([self.model_of(n) for n in (1, 2, 3)], ["sonnet", "sonnet", "sonnet"])
+        self.assertNotIn("last fix attempt", proc.stdout)
+
+
+class BranchGuard(RalphCase):
+    """0.14.0: ralph does not commit phases on main/master unless told to (--allow-main)."""
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=self.proj, capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def setUp(self) -> None:
+        super().setUp()
+        if shutil.which("git") is None:
+            self.skipTest("git not installed")
+        self.git("init", "-q")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.write("PLAN.md", ONE_PHASE)
+        self.write(".gitignore", ".phases/\n")
+        self.need("a.txt")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+
+    def go(self, *extra: str, env_extra: dict | None = None) -> subprocess.CompletedProcess:
+        env = {"RALPH_ALLOW_MAIN": "", **(env_extra or {})}
+        return self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], *extra, git=True, env_extra=env)
+
+    def test_stops_on_main_before_any_session(self) -> None:
+        proc = self.go()
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+        self.assertEqual(self.calls_made(), 0)
+        self.assertIn("git switch -c", proc.stdout, self.show(proc))
+        self.assertIn("--allow-main", proc.stdout)
+
+    def test_master_is_guarded_too(self) -> None:
+        self.git("branch", "-m", "master")
+        proc = self.go()
+        self.assertEqual(proc.returncode, 1, self.show(proc))
+
+    def test_allow_main_flag_runs_and_commits(self) -> None:
+        proc = self.go("--allow-main")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2")
+
+    def test_allow_main_env(self) -> None:
+        proc = self.go(env_extra={"RALPH_ALLOW_MAIN": "1"})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+
+    def test_a_feature_branch_runs(self) -> None:
+        self.git("switch", "-q", "-c", "feature/x")
+        proc = self.go()
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2")
+
+    def test_dry_run_only_warns(self) -> None:
+        proc = self.go("--dry-run")
+        self.assertEqual(proc.returncode, 0, self.show(proc))
+        self.assertIn("a real run stops here", proc.stdout, self.show(proc))
+
+    def test_no_git_is_not_guarded(self) -> None:
+        proc = self.run_ralph("PLAN.md", [{"write": {"a.txt": "a"}}], env_extra={"RALPH_ALLOW_MAIN": ""})
+        self.assertEqual(proc.returncode, 0, self.show(proc))
 
 
 if __name__ == "__main__":

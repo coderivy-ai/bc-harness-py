@@ -601,6 +601,14 @@ New in 0.13.0 — `--scope-check deny`. The scope check (0.7.6) warns after a ph
 - **What the agent sees:** the reason (`.env` is a protected file … so the edit was blocked); it goes on in the same session. After the phase ralph lists what it blocked (`scope check: blocked 2 edit(s) of protected files`), also in the phase log.
 - **Not covered:** shell commands — a `Bash` redirect can still write a protected file, and the warning after the phase still lists it. The verifier (it cannot edit) and the `[c]hoose` sessions (they edit the plan and its spec by design) get no hook. For limits the agent cannot get around, run ralph in a sandbox or container.
 
+New in 0.14.0 — a decision trail, fix cycles that remember, and a branch guard. Ideas adapted from [superpowers](https://github.com/obra/superpowers) (MIT, Jesse Vincent); the analysis is in `docs/plans/superpowers-comparison.md`.
+
+- **Rulings.** When the agent departs from the phase text (another name, signature, value or approach) or settles something the plan leaves open, it writes `RALPH-RULING: <decided> — <why> — <cost if wrong>` and keeps going. ralph shows each one live (`ruling: …`), keeps them all in `.phases/rulings.md` (phase, plan, date; kept across runs) and lists this run's in the final report under "Rulings the agent made". A trail, never a gate. `--summary` shows them per session.
+- **Fix cycles remember.** Each fix cycle's prompt now lists every earlier attempt of the phase — the gate it failed at, its `RALPH-FIX` and `RALPH-RULING` lines — and says not to repeat a fix that already failed. It also asks for the root cause first: reproduce with the failing test, name the cause, one change at a time, fix the code rather than the test.
+- **`--fix-model MODEL`** (or `RALPH_FIX_MODEL`): the model of a phase's **last** attempt (its second fix cycle), e.g. `--model sonnet --fix-model opus`. The earlier attempts keep `--model`. Unset: every attempt uses `--model`, as before. The run's first line names it: `Model: sonnet (implementation) · opus (last fix attempt) · sonnet (gate 3 verifier)`.
+- **Branch guard.** ralph commits every phase on the checked-out branch, so on `main` or `master` it now stops before phase 1 and prints the `git switch -c <feature-name>` to run first. `--allow-main` (or `RALPH_ALLOW_MAIN=1`) runs anyway; a `--dry-run` only warns; `--no-git` makes no commits and is not guarded.
+- **Tests first.** The phase prompt asks for each item's listed tests to be written and run before the code: a test that passes before the code exists tests nothing.
+
 The verifier is told gate 2's result, since it cannot run the suite; a verifier that crashes or gives no verdicts is retried once before the gate fails; its time counts against the appetite. Logs: `.phases/logs/<phase>.verify-<n>.log`.
 
 ## Appetite — an optional budget (`scripts/ralph.py`)

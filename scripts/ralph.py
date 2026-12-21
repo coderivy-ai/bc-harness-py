@@ -159,6 +159,14 @@ so Windows needs no Git Bash for it. Shell commands are not checked: the warning
 phase still catches a protected file written through Bash. The verifier and the [c]hoose
 sessions get no hook.
 
+New in 0.14.0 (ideas from obra/superpowers, MIT). RALPH-RULING lines — where the agent
+departed from the phase text or settled what it left open: decision — why — cost if wrong —
+are shown live, kept in .phases/rulings.md and listed in the final report. Each fix cycle's
+prompt lists every earlier attempt (the gate it failed at, its RALPH-FIX and RALPH-RULING
+lines) and asks for the root cause first. --fix-model (RALPH_FIX_MODEL) runs a phase's last
+attempt on another model. On main/master ralph stops before phase 1 unless --allow-main
+(RALPH_ALLOW_MAIN=1). The phase prompt asks for each item's tests before its code.
+
 Gates implemented here:
     0. the engine actually finished
     1. did the session write code? — recorded as a signal, never a verdict,
@@ -198,6 +206,8 @@ Usage:
     python ralph.py --verify-access read-only        # verifier can only read files
     python ralph.py --scope-check off                # no scope warnings
     python ralph.py --model opus                     # implementation sessions on Opus
+    python ralph.py --fix-model opus                 # ... only the last fix attempt on Opus
+    python ralph.py --allow-main                     # commit phases on main/master
     python ralph.py --strict-mcp                     # sessions load no MCP servers
     python ralph.py --mcp-config .mcp.json           # ... only the project's
 
@@ -241,7 +251,8 @@ DISCOVERED_FILE = PHASES_DIR / "discovered.md"   # work reported outside its pha
 # verifies them on their next run even when the first attempt looks clean (0.7.2).
 FAILED_FILE = PHASES_DIR / ".failed"
 BASELINE_FILE = PHASES_DIR / "baseline.json"   # tests that already failed before a phase (0.11.0)
-PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE, BASELINE_FILE)
+RULINGS_FILE = PHASES_DIR / "rulings.md"      # the agent's departures from the plan (0.14.0)
+PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE, BASELINE_FILE, RULINGS_FILE)
 BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
 ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
@@ -256,6 +267,16 @@ VERIFY_MODEL = os.environ.get("RALPH_VERIFY_MODEL", "").strip() or "sonnet"   # 
 # Model of the implementation sessions (fix cycles included) and the [c]hoose sessions
 # (0.7.8). Empty = no --model flag: Claude Code's own default, as before.
 MODEL = os.environ.get("RALPH_MODEL", "").strip()
+# Model of the LAST attempt of a phase (0.14.0): a fix cycle that two attempts could not
+# close usually needs fresh eyes and more capability. Empty = same as MODEL.
+FIX_MODEL = os.environ.get("RALPH_FIX_MODEL", "").strip()
+# Phases are committed on the checked-out branch; on main/master ralph stops unless allowed (0.14.0).
+ALLOW_MAIN = os.environ.get("RALPH_ALLOW_MAIN", "") not in ("", "0")
+GUARDED_BRANCHES = ("main", "master")
+# RALPH-FIX / RALPH-RULING lines of the latest implementation session (set by run_engine).
+LAST_FIXES: list[str] = []
+LAST_RULINGS: list[str] = []
+RUN_RULINGS: list[tuple[str, str]] = []   # (phase title, ruling) recorded during this run
 VERIFY_ACCESS = os.environ.get("RALPH_VERIFY_ACCESS", "shell")  # shell | read-only
 PROGRESS = "tasks"     # live progress while the engine runs: tasks | tools | off
 SCOPE_CHECK = os.environ.get("RALPH_SCOPE_CHECK", "warn")        # warn | deny | off (--scope-check)
@@ -1242,6 +1263,33 @@ def exclude_phases_dir() -> None:
         warn("Untrack it once (the files stay on disk): git rm -r --cached .phases")
 
 
+def current_branch() -> str:
+    """The checked-out branch ('' when HEAD is detached), unborn branches included."""
+    out = subprocess.run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+                         capture_output=True, text=True, check=False)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def guard_branch(dry_run: bool) -> None:
+    """Stop before phase 1 when the phases would be committed on main/master (0.14.0).
+
+    A run asked to do the work, not to put it on main: the developer merges when ready.
+    --allow-main (RALPH_ALLOW_MAIN=1) runs anyway; a dry run only warns.
+    """
+    branch = current_branch()
+    if ALLOW_MAIN or branch not in GUARDED_BRANCHES:
+        return
+    if dry_run:
+        warn(f"On '{branch}': a real run stops here, before committing phases on it.")
+        warn("  Create a branch first (git switch -c <feature>), or run with --allow-main.")
+        return
+    fail(f"On '{branch}': ralph commits every phase, and it does not commit on {branch} unless told to.")
+    log("  Create a branch for this plan and run again:")
+    log("      git switch -c <feature-name>")
+    log("  Or run on it anyway: --allow-main (or RALPH_ALLOW_MAIN=1). --no-git makes no commits at all.")
+    sys.exit(1)
+
+
 def preflight(engine: str, input_file: Path, dry_run: bool, no_git: bool) -> bool:
     """Validate the environment. Returns whether git commits will be made."""
     if not input_file.is_file():
@@ -1267,6 +1315,7 @@ def preflight(engine: str, input_file: Path, dry_run: bool, no_git: bool) -> boo
     else:
         use_git = True
         exclude_phases_dir()
+        guard_branch(dry_run)
 
     if not use_git and not dry_run:
         warn("Nothing will be committed, so there is no automatic undo for a bad phase.")
@@ -1379,8 +1428,10 @@ carry in from similar projects.
 Implement COMPLETELY the phase described below.
 
 For each item:
-1. Write the complete code (leave no TODOs or placeholders)
-2. Create the listed tests
+1. Write the item's listed tests first and run them: each must fail
+   before the code that makes it pass exists. A test that already passes tests
+   nothing — fix the test.
+2. Write the complete code (leave no TODOs or placeholders)
 3. Run the tests with the test-runner subagent
 4. If a test fails, fix the code and run again
 5. Only move to the next item once its tests pass
@@ -1429,6 +1480,14 @@ Build everything else you can, and in your FINAL reply put one standalone line
 per item, exactly in this form:
 RALPH-DISCOVERED: <what is missing, and which task needs it>
 The developer decides whether it gets planned or becomes a no-go.
+
+## Decisions you make (mandatory to report)
+When you depart from the phase text — a different name, signature, value, file or
+approach than it states — or settle something it leaves open that later phases will
+rely on, do not stop to ask: decide, keep going, and write one standalone line:
+RALPH-RULING: <what you decided> — <why> — <cost if wrong>
+The developer reviews these after the phase; a departure you do not report is a decision
+made in secret. Work outside the phase is not a ruling: report it as RALPH-DISCOVERED.
 {scope}{no_gos}
 ## Phase to implement
 {phase_body}
@@ -1451,11 +1510,19 @@ files on disk: continue from it, do not start over and do not undo it.
 What failed (checked by the orchestrator, outside that session):
 
 {output}
-
+{history}
 Fix what is needed so the whole phase is implemented and the full test suite
-passes. Re-run the tests after each fix. Before each fix, write one standalone
-line so the developer can follow along:
+passes. Before each fix, write one standalone line so the developer can follow along:
 RALPH-FIX: <what you are fixing>
+
+How to fix:
+- Find the root cause before changing anything: read the whole failure, reproduce it
+  with the single failing test, and state in one line what you think causes it and why.
+- Make one change at a time and re-run the failing test after each; do not stack guesses.
+- Fix the code, not the test — unless the test itself is wrong; then say so in a
+  RALPH-RULING line.
+- If the failure survives your fix, the cause you named was wrong: go back to the cause
+  instead of adding a second fix on top.
 
 Everything below is the original phase prompt — the rules and protocols still
 apply in full.
@@ -1481,10 +1548,19 @@ def build_prompt(phase: Phase, input_file: Path) -> Path:
     return prompt_path
 
 
-def build_retry_prompt(phase: Phase, input_file: Path, output: str) -> Path:
+HISTORY_SECTION = """
+## What earlier attempts of this phase tried
+{items}
+Their changes are on disk. Do not repeat a fix that already failed: find what it missed.
+"""
+
+
+def build_retry_prompt(phase: Phase, input_file: Path, output: str, history: list[str] | None = None) -> Path:
+    """The fix-cycle prompt; `history` has one line per earlier attempt (0.14.0)."""
     prompt_path = PROMPT_DIR / f"{phase.path.stem}-retry.txt"
+    past = HISTORY_SECTION.format(items="\n".join(f"- {h}" for h in history)) if history else ""
     prompt_path.write_text(
-        RETRY_TEMPLATE.format(output=output) + phase_prompt(phase, input_file), encoding="utf-8"
+        RETRY_TEMPLATE.format(output=output, history=past) + phase_prompt(phase, input_file), encoding="utf-8"
     )
     return prompt_path
 
@@ -1522,9 +1598,13 @@ def verifier_args() -> list[str]:
     return ["--model", VERIFY_MODEL, "--strict-mcp-config", "--tools", ",".join(tools), *extra]
 
 
-def session_model_args() -> list[str]:
-    """--model for an implementation or [c]hoose session; nothing when no model was chosen."""
-    return ["--model", MODEL] if MODEL else []
+def session_model_args(model: str | None = None) -> list[str]:
+    """--model for an implementation or [c]hoose session; nothing when no model was chosen.
+
+    `model` overrides MODEL for one session (the last fix attempt's --fix-model, 0.14.0).
+    """
+    chosen = model or MODEL
+    return ["--model", chosen] if chosen else []
 
 
 def session_mcp_args() -> list[str]:
@@ -1549,8 +1629,11 @@ def describe_mcp() -> str:
 
 def run_engine(
     engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None,
-    role: str = "impl",
+    role: str = "impl", model: str | None = None,
 ) -> bool:
+    if role == "impl":
+        LAST_FIXES.clear()
+        LAST_RULINGS.clear()
     if dry_run:
         log(f"[dry-run] would invoke {engine} with {prompt_path} ({prompt_path.stat().st_size} bytes)")
         log_path.write_text("[dry-run] no engine invoked\n", encoding="utf-8")
@@ -1578,7 +1661,7 @@ def run_engine(
         cmd += verifier_args()
     else:
         cmd.insert(1, "--dangerously-skip-permissions")
-        cmd += session_model_args() + session_mcp_args() + protect_args()
+        cmd += session_model_args(model) + session_mcp_args() + protect_args()
 
     global ENGINE_SECONDS
     engine_started = time.time()
@@ -1643,6 +1726,9 @@ def run_engine(
             ENGINE_SECONDS += time.time() - engine_started
             if progress is not None:
                 ENGINE_USAGE.add(progress.usage)
+                if role == "impl":
+                    LAST_FIXES.extend(progress.fixes)
+                    LAST_RULINGS.extend(progress.rulings)
 
     # Gate 0. The exit code alone is not proof the session finished: claude -p
     # can exit 0 after an error result (max turns, an execution error), and a
@@ -1677,6 +1763,7 @@ def run_engine(
 # The same markers ralph.sh reads (`task_protocol_block` there).
 _TASK_EVENT = re.compile(r"RALPH-TASK\s+(\d+)\s+(START|DONE)\b", re.IGNORECASE)
 _FIX_MARK = re.compile(r"^\s*[*`_]*RALPH-FIX[*`_]*\s*:\s*(.+?)[*`_]*\s*$", re.MULTILINE)
+_RULING_MARK = re.compile(r"^\s*[-*`_]*\s*[*`_]*RALPH-RULING[*`_]*\s*:\s*(.+?)[*`_]*\s*$", re.MULTILINE)
 _TASK_ITEM = re.compile(r"^\s*[-*]\s+\[ \]\s+(.+?)\s*$", re.MULTILINE)
 
 
@@ -1751,6 +1838,8 @@ class StreamProgress:
         self.error: str | None = None  # its subtype when that result says is_error
         self.usage: Usage | None = None  # cost and tokens the result event(s) report
         self.inits = 0                   # a second `init` is the session resuming after a background task
+        self.fixes: list[str] = []       # RALPH-FIX lines, in order (0.14.0: fed to the next fix cycle)
+        self.rulings: list[str] = []     # RALPH-RULING lines, deduplicated (0.14.0)
         # The task in progress: (label, number or None for a fix, started_at, edits at start).
         self.current: tuple[str, int | None, float, int] | None = None
 
@@ -1806,6 +1895,15 @@ class StreamProgress:
         for fix in _FIX_MARK.findall(text):
             self._close_task(implied=True)
             self._open(f"fix: {fix}", None)
+        for ruling in _RULING_MARK.findall(text):
+            self._emit(f"  ruling: {ruling}", C.YELLOW)
+
+    def _collect(self, text: str) -> None:
+        """Keep the RALPH-FIX and RALPH-RULING lines, whatever the progress level."""
+        self.fixes += [f.strip() for f in _FIX_MARK.findall(text)]
+        for ruling in _RULING_MARK.findall(text):
+            if ruling.strip().lower() not in {r.lower() for r in self.rulings}:
+                self.rulings.append(ruling.strip())
 
     def _emit(self, msg: str, color: str = "") -> None:
         tail = C.OFF if color else ""
@@ -1838,8 +1936,10 @@ class StreamProgress:
             for block in (event.get("message") or {}).get("content") or []:
                 if not isinstance(block, dict):
                     continue
-                if block.get("type") == "text" and self.level != "off":
-                    self._markers(block.get("text", ""))
+                if block.get("type") == "text":
+                    self._collect(block.get("text", ""))
+                    if self.level != "off":
+                        self._markers(block.get("text", ""))
                 elif block.get("type") == "tool_use":
                     self._tool_use(block)
         elif kind == "user" and top_level:
@@ -1849,6 +1949,7 @@ class StreamProgress:
                     self._tool_result(block)
         elif kind == "result":
             self.result = event.get("result") or ""
+            self._collect(self.result)
             self.saw_result = True
             self.usage = Usage.combine(self.usage, Usage.from_event(event))
             if event.get("is_error"):
@@ -1950,6 +2051,7 @@ class SessionSummary:
         self.failed_commands: list[str] = []
         self.fixes: list[str] = []
         self.discovered: list[str] = []
+        self.rulings: list[str] = []
 
 
 def _project_relative(path: str) -> str:
@@ -1996,6 +2098,8 @@ def _summarize_events(lines: list[str], role: str) -> list[SessionSummary]:
                         else:
                             s.tasks_done += 1
                     s.fixes += [m.strip() for m in _FIX_MARK.findall(text)]
+                    s.rulings += [r for r in (m.strip() for m in _RULING_MARK.findall(text))
+                                  if r.lower() not in {x.lower() for x in s.rulings}]
                 elif block.get("type") == "tool_use":
                     name = str(block.get("name", ""))
                     args = block.get("input") or {}
@@ -2032,6 +2136,8 @@ def _summarize_events(lines: list[str], role: str) -> list[SessionSummary]:
             s.usage = Usage.combine(s.usage, Usage.from_event(event))
             s.reply = str(event.get("result") or "")
             s.discovered += [d for d in _DISCOVERED_LINE.findall(s.reply) if d not in s.discovered]
+            s.rulings += [r for r in (m.strip() for m in _RULING_MARK.findall(s.reply))
+                          if r.lower() not in {x.lower() for x in s.rulings}]
     return sessions
 
 
@@ -2078,6 +2184,8 @@ def _session_lines(s: SessionSummary, label: str) -> list[str]:
         out.append(f"- RALPH-FIX: {fix}")
     for item in s.discovered:
         out.append(f"- RALPH-DISCOVERED: {item}")
+    for ruling in s.rulings:
+        out.append(f"- RALPH-RULING: {ruling}")
     if s.role == "verify":
         verdicts = parse_verdicts(s.reply)
         for n in sorted(verdicts):
@@ -2243,12 +2351,12 @@ def wait_for_reset(reset: datetime | None, wait_number: int) -> None:
 
 def run_engine_through_limits(
     engine: str, prompt_path: Path, log_path: Path, dry_run: bool, tasks: list[str] | None = None,
-    role: str = "impl",
+    role: str = "impl", model: str | None = None,
 ) -> tuple[bool, bool]:
     """Run the engine, sleeping through usage limits. Returns (engine_ok, gave_up_on_limit)."""
     waits = 0
     while True:
-        ok = run_engine(engine, prompt_path, log_path, dry_run, tasks, role)
+        ok = run_engine(engine, prompt_path, log_path, dry_run, tasks, role, model)
         if dry_run or not log_path.is_file():
             return ok, False
         hit, reset = detect_usage_limit(log_path.read_text(encoding="utf-8", errors="replace"))
@@ -2916,6 +3024,38 @@ def collect_discovered(phase: Phase, log_path: Path, input_file: Path) -> int:
     return new
 
 
+_RULING_ITEM = re.compile(r"^- (.+) — in .+? · plan (\S+) on \S+\s*$")
+
+
+def collect_rulings(phase: Phase, rulings: list[str], input_file: Path) -> int:
+    """Append the session's RALPH-RULING lines to .phases/rulings.md (0.14.0); returns how many were new.
+
+    A trail, never a gate: the developer reviews them. Each line keeps its phase and plan; a ruling
+    repeated by a fix cycle of the same plan is recorded once.
+    """
+    if not rulings:
+        return 0
+    key = plan_key(input_file)
+    old = RULINGS_FILE.read_text(encoding="utf-8") if RULINGS_FILE.is_file() else ""
+    known = {(m.group(1).lower(), m.group(2)) for m in map(_RULING_ITEM.match, old.splitlines()) if m}
+    lines = []
+    for text in rulings:
+        if (text.lower(), key) in known:
+            continue
+        known.add((text.lower(), key))
+        lines.append(f"- {text} — in {phase.title} · plan {key} on {datetime.now():%Y-%m-%d}")
+        RUN_RULINGS.append((phase.title, text))
+    if lines:
+        PHASES_DIR.mkdir(parents=True, exist_ok=True)
+        header = "" if old else (
+            "# Rulings — where the agent departed from the plan or settled what it left open\n\n"
+            "Each line: decision — why — cost if wrong — the phase and plan it came from.\n\n"
+        )
+        with RULINGS_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(header + "".join(line + "\n" for line in lines))
+    return len(lines)
+
+
 def sync_no_gos(input_file: Path) -> None:
     """Every [no-go] this plan recorded becomes a no-go line in it (so its prompts carry it).
 
@@ -3373,26 +3513,44 @@ def run_phase(
     suite_failures: set[str] | None = None   # failing tests of the last accepted gate 2 (baseline)
     agent_changed: set[str] = set()   # files the agent's sessions changed
     failed_earlier = failed_before(input_file, phase)
+    # One line per failed attempt — where it failed, its RALPH-FIX and RALPH-RULING lines —
+    # handed to every later fix cycle, so a fresh session does not retry what already failed (0.14.0).
+    history: list[str] = []
+    fixes: list[str] = []
+    rulings: list[str] = []
 
-    for attempt in range(1, MAX_RETRIES + 2):
+    def failed_at(where: str) -> None:
+        note = f"Attempt {attempt}: failed at {where}"
+        if fixes:
+            note += "; its fixes: " + "; ".join(fixes)
+        if rulings:
+            note += "; its rulings: " + "; ".join(rulings)
+        history.append(note)
+
+    last = MAX_RETRIES + 1
+    for attempt in range(1, last + 1):
+        model = FIX_MODEL if (attempt == last and attempt > 1 and FIX_MODEL) else None
         if attempt > 1:
-            warn(f"Attempt {attempt}/{MAX_RETRIES + 1}...")
+            warn(f"Attempt {attempt}/{last}..." + (f" (model {model})" if model else ""))
 
         # Gate 0 — did the engine actually finish? Usage limits are slept through
         # inside run_engine_through_limits and never reach this point as failures.
         engine_before = engine_mark()
         try:
             engine_ok, gave_up_on_limit = run_engine_through_limits(
-                engine, prompt_path, log_path, dry_run, tasks
+                engine, prompt_path, log_path, dry_run, tasks, model=model
             )
         except KeyboardInterrupt:
             if not dry_run:   # the time was spent: the appetite ledger keeps it
                 record_engine_time(input_file, phase, engine_before)
             raise
+        # Read now: the gate-3 verifier session runs the engine again.
+        fixes, rulings = list(LAST_FIXES), list(LAST_RULINGS)
         if not dry_run:
             # Every attempt counts, fix cycles included — that is what was spent.
             record_engine_time(input_file, phase, engine_before)
             collect_discovered(phase, log_path, input_file)
+            collect_rulings(phase, rulings, input_file)
         if gave_up_on_limit:
             break
         if not engine_ok:
@@ -3402,8 +3560,9 @@ def run_phase(
                 cause += "\n\n" + "\n".join(
                     log_path.read_text(encoding="utf-8").splitlines()[-30:]
                 )
+            failed_at(f"gate 0 — the session did not finish ({ENGINE_ERROR or 'engine error'})")
             if attempt <= MAX_RETRIES:
-                prompt_path = build_retry_prompt(phase, input_file, cause)
+                prompt_path = build_retry_prompt(phase, input_file, cause, history)
             continue
 
         if dry_run:
@@ -3473,7 +3632,9 @@ def run_phase(
                             "\n\nNote: your session wrote no files at all. If you believed this "
                             "phase was already implemented, that belief is wrong — the suite is red."
                         )
-                    prompt_path = build_retry_prompt(phase, input_file, cause)
+                failed_at("gate 2 — the suite is red" + (f" ({len(new)} new failure(s))" if new else ""))
+                if attempt <= MAX_RETRIES:
+                    prompt_path = build_retry_prompt(phase, input_file, cause, history)
                 continue
             summary, _ = summarize_tests(tail)
             fixed = (BASELINE - pre_existing) if BASELINE else set()
@@ -3493,8 +3654,9 @@ def run_phase(
         # that a named test was never written.
         names_ok, cause = check_named_tests(phase, log_path)
         if not names_ok:
+            failed_at("gate 2b — tests the phase names are missing")
             if attempt <= MAX_RETRIES:
-                prompt_path = build_retry_prompt(phase, input_file, cause)
+                prompt_path = build_retry_prompt(phase, input_file, cause, history)
             continue
 
         # Gate 3 — an independent verifier reads the code, task by task.
@@ -3506,8 +3668,9 @@ def run_phase(
         if passed3:
             ok = True
             break
+        failed_at("gate 3 — the verifier found tasks incomplete")
         if attempt <= MAX_RETRIES:
-            prompt_path = build_retry_prompt(phase, input_file, cause)
+            prompt_path = build_retry_prompt(phase, input_file, cause, history)
 
     duration = int(time.time() - started)
 
@@ -3627,6 +3790,16 @@ def main() -> int:
         "sonnet or a full model id (default: Claude Code's own default). Env: RALPH_MODEL",
     )
     parser.add_argument(
+        "--fix-model",
+        help="model of the LAST attempt of a phase (its second fix cycle), e.g. opus; the earlier "
+        "attempts keep --model (default: same as --model). Env: RALPH_FIX_MODEL",
+    )
+    parser.add_argument(
+        "--allow-main", action="store_true",
+        help="commit phases even on main/master (by default ralph stops there before phase 1). "
+        "Env: RALPH_ALLOW_MAIN=1",
+    )
+    parser.add_argument(
         "--verify-access", choices=["read-only", "shell"],
         help="what the verifier may use: shell (default: Read, Glob, Grep and a pre-approved "
         "shell for quick checks such as one test; not enforced read-only) or read-only (only "
@@ -3700,8 +3873,10 @@ def main() -> int:
         return 1
     VERIFY_MODE = "off" if args.no_verify else (args.verify or VERIFY_MODE)
     VERIFY_MODEL = args.verify_model or VERIFY_MODEL
-    global MODEL
+    global MODEL, FIX_MODEL, ALLOW_MAIN
     MODEL = (args.model or MODEL).strip()
+    FIX_MODEL = (args.fix_model or FIX_MODEL).strip()
+    ALLOW_MAIN = ALLOW_MAIN or args.allow_main
     VERIFY_ACCESS = args.verify_access or VERIFY_ACCESS
     if VERIFY_MODE not in ("always", "auto", "off"):
         fail(f"Invalid RALPH_VERIFY: '{VERIFY_MODE}' — use always, auto or off.")
@@ -3722,7 +3897,8 @@ def main() -> int:
             log(f"Using phase plan: {input_file}")
 
     use_git = preflight(args.engine, input_file, args.dry_run, args.no_git)
-    log(f"Model: {MODEL or 'Claude Code default'} (implementation) · {VERIFY_MODEL} (gate 3 verifier)")
+    fix_model = f" · {FIX_MODEL} (last fix attempt)" if FIX_MODEL else ""
+    log(f"Model: {MODEL or 'Claude Code default'} (implementation){fix_model} · {VERIFY_MODEL} (gate 3 verifier)")
     log(describe_mcp())
     if SCOPE_CHECK == "deny":
         log("Scope check: deny — Edit/Write of protected files is blocked while implementation "
@@ -3921,6 +4097,12 @@ def main() -> int:
         warn(f"Named tests missing ({len(TEST_NAME_WARNINGS)} phase(s)) — --test-names warn let them pass:")
         for title, count in TEST_NAME_WARNINGS:
             print(f"    {C.YELLOW}{title}: {count} named test(s) not found{C.OFF}")
+    if RUN_RULINGS:
+        print()
+        warn(f"Rulings the agent made ({len(RUN_RULINGS)}) — where it departed from the plan; review them "
+             f"(all of them: {RULINGS_FILE}):")
+        for title, text in RUN_RULINGS:
+            print(f"    {C.YELLOW}{title}: {text}{C.OFF}")
     if SCOPE_WARNINGS:
         print()
         warn(f"Scope warnings ({len(SCOPE_WARNINGS)}) — review these changes:")

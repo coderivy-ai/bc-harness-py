@@ -56,7 +56,7 @@ Claude Code must be signed in, not just installed. Tracks B and C need git, and 
 
 ## 14. Three things to know before you start (original slide 13)
 
-The ralph command: /prepare prints it at the end with the real paths, so participants rarely need to know where ralph.py lives. It lives in the installed plugin: ~/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py. Safety: ralph's sessions run unattended with full permissions.
+The ralph command: /prepare prints it at the end with the real paths, so participants rarely need to know where ralph.py lives. It lives in the installed plugin: ~/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py. Safety: ralph's sessions run unattended with full permissions. Since 0.14.0 a real run on main or master stops before phase 1 and prints the git switch -c command to run first; --allow-main runs anyway.
 
 ## 15. Two windows: the CLI builds, Claude Desktop follows along (original slide 14)
 
@@ -100,11 +100,11 @@ The routine everyone repeats, whatever the track.
 
 ## 25. Run, review, decide — every phase (original slide 24)
 
-Review takes about five minutes for a small phase. Read the agent's summary as a lead, not as a result.
+Review takes about five minutes for a small phase. Read the agent's summary as a lead, not as a result. Since 0.14.0 the agent writes a RALPH-RULING line for every decision the plan left open (what, why, what it costs if wrong); the final report lists them and .phases/rulings.md keeps them all. They never fail a phase: check them here.
 
 ## 26. When ralph stops (original slide 25)
 
-Most stops are ralph asking you something, not a crash. Logs are in .phases/logs/<phase>.log, and the verifier's in .phases/logs/<phase>.verify-<n>.log. Not a stop: gate 2 PASSED, red only on tests that already failed before the run (the baseline, since 0.11.0); fix those in a change of their own. At APPETITE, a re-bet takes a new limit and the run goes on; it also works for the cost cap.
+Most stops are ralph asking you something, not a crash. Logs are in .phases/logs/<phase>.log, and the verifier's in .phases/logs/<phase>.verify-<n>.log. Not a stop: gate 2 PASSED, red only on tests that already failed before the run (the baseline, since 0.11.0); fix those in a change of their own. At APPETITE, a re-bet takes a new limit and the run goes on; it also works for the cost cap. On branch main (exit code 1): since 0.14.0 ralph refuses main and master; switch to a feature branch, or pass --allow-main.
 
 ## 27. Where to fix what you find (original slide 26)
 
@@ -116,7 +116,7 @@ Commands are typed in Claude Code; ralph options go on the ralph command in its 
 
 ## 29. Cheat sheet: ralph options (original slide 27, part 2 of 2)
 
-Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters.
+Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. --fix-model (0.14.0) runs only a phase's last attempt on another model, e.g. --model sonnet --fix-model opus; every fix cycle is also told what the earlier attempts tried.
 
 ## 30. Pick your track and start (original slide 28)
 
