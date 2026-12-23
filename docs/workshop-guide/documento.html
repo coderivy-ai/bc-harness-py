@@ -24,7 +24,8 @@
   <p><strong>What you will find:</strong> the bc-harness in five minutes (chapter 1); the setup to do before the session (chapter 2); how to pick your track (chapter 3); the three tracks, step by step — a new project from scratch (4), a change to code that has never seen the harness (5), and a change to code that is already prepared, which is also where you go when you finish early (6); the routine for every phase and what to do when ralph stops (7); and a one-page cheat sheet (8).</p>
   <p><strong>Who it is for:</strong> developers who already use Claude Code, or have it installed and signed in, and want to try the bc-harness on a real piece of work in an afternoon.</p>
   <p><strong>How to use it:</strong> do chapter 2 before the session. On the day, read chapters 1 and 3, pick your track, and follow its chapter with Claude Code open beside it. The full process guide, <code>meta-harness-Tutorial.docx</code>, explains every step in depth; section references like (guide §6.2) point to it.</p>
-  <p><strong>Version:</strong> 1 (2026-11-30), for the bc-harness plugin 0.16.0 or later (Python edition).</p>
+  <p><strong>Where it comes from:</strong> bc-harness-py is an independent Python port of <code>beer-and-code-harness</code>, created by Beer and Code and published under the MIT license. Coder Ivy made the port and maintains it; it is not an official edition. Send questions to <code>github.com/coderivy-ai/bc-harness-py</code>, not to Beer and Code.</p>
+  <p><strong>Version:</strong> 1 (2026-11-30), for the bc-harness plugin 0.16.1 or later (Python edition).</p>
 
   <h2 id="contents">Contents</h2>
   <ul class="links">
@@ -129,18 +130,18 @@
 irm https://claude.ai/install.ps1 | iex
 # macOS, Linux or WSL
 curl -fsSL https://claude.ai/install.sh | bash</pre>
-  <p><strong>Then install the plugin</strong> from its GitHub repository. The repository is private: your GitHub account needs read access to <a href="https://github.com/coderivy-ai/bc-harness-py">coderivy-ai/bc-harness-py</a>, and git must be signed in to GitHub, since Claude Code clones it with git. <code>claude plugin marketplace update beer-and-code</code> fetches a newer version later:</p>
+  <p><strong>Then install the plugin</strong> from its GitHub repository. The repository is private: your GitHub account needs read access to <a href="https://github.com/coderivy-ai/bc-harness-py">coderivy-ai/bc-harness-py</a>, and git must be signed in to GitHub, since Claude Code clones it with git. <code>claude plugin marketplace update coderivy</code> and then <code>claude plugin update bc-harness-py@coderivy</code> install a newer version later; restart Claude Code after them:</p>
   <pre class="codigo">claude plugin marketplace add coderivy-ai/bc-harness-py
-claude plugin install bc-harness-py@beer-and-code</pre>
-  <p><strong>Installed an older copy from a folder?</strong> Both use the marketplace name <code>beer-and-code</code>, so remove the old one first; the last command should show <code>beer-and-code</code> coming from <code>coderivy-ai/bc-harness-py</code>:</p>
+claude plugin install bc-harness-py@coderivy</pre>
+  <p><strong>Installed it before 0.16.1?</strong> The marketplace was called <code>beer-and-code</code> then, like the original project's, so remove it first (skip the second command if you also use the original harness). The last command should show <code>coderivy</code> coming from <code>coderivy-ai/bc-harness-py</code>:</p>
   <pre class="codigo">claude plugin uninstall bc-harness-py@beer-and-code
 claude plugin marketplace remove beer-and-code
 claude plugin marketplace add coderivy-ai/bc-harness-py
-claude plugin install bc-harness-py@beer-and-code
+claude plugin install bc-harness-py@coderivy
 claude plugin marketplace list</pre>
   <ul class="pontos">
     <li><strong>Commands are namespaced.</strong> This guide writes <code>/init</code>, <code>/plan</code>, <code>/prepare</code>, <code>/ai-context</code> in the text; in Claude Code you type <code>/bc-harness-py:init</code>, <code>/bc-harness-py:plan</code> and so on. The command boxes show the full form.</li>
-    <li><strong>Where ralph is.</strong> <code>ralph.py</code> ships inside the installed plugin: <code>~/.claude/plugins/cache/beer-and-code/bc-harness-py/&lt;version&gt;/scripts/ralph.py</code> (on Windows, <code>~</code> is your user folder). You rarely need the path: <code>/prepare</code> ends by printing the exact ralph command for your project, which you copy. This guide writes it as <code>"&lt;ralph.py&gt;"</code>. The version is part of the path: after <code>claude plugin marketplace update beer-and-code</code> the new version gets its own folder next to the old one, so a saved command keeps running the old ralph. Use the newest folder, or run <code>/prepare</code> again.</li>
+    <li><strong>Where ralph is.</strong> <code>ralph.py</code> ships inside the installed plugin: <code>~/.claude/plugins/cache/coderivy/bc-harness-py/&lt;version&gt;/scripts/ralph.py</code> (on Windows, <code>~</code> is your user folder). You rarely need the path: <code>/prepare</code> ends by printing the exact ralph command for your project, which you copy. This guide writes it as <code>"&lt;ralph.py&gt;"</code>. The version is part of the path: after <code>claude plugin update</code> the new version gets its own folder next to the old one, so a saved command keeps running the old ralph. Use the newest folder, or run <code>/prepare</code> again.</li>
     <li><strong>Where ralph runs.</strong> In a terminal at the project root, <strong>outside</strong> Claude Code: ralph starts its own Claude sessions. Keep one terminal for ralph and Claude Code open in another for the commands, with Claude Desktop beside them (below).</li>
   </ul>
   <ul class="pontos">

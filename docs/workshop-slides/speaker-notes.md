@@ -56,7 +56,7 @@ Claude Code must be signed in, not just installed. Tracks B and C need git, and 
 
 ## 14. Three things to know before you start (original slide 13)
 
-The ralph command: /prepare prints it at the end with the real paths, so participants rarely need to know where ralph.py lives. It lives in the installed plugin: ~/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py. Safety: ralph's sessions run unattended with full permissions. Since 0.14.0 a real run on main or master stops before phase 1 and prints the git switch -c command to run first; --allow-main runs anyway.
+The ralph command: /prepare prints it at the end with the real paths, so participants rarely need to know where ralph.py lives. It lives in the installed plugin: ~/.claude/plugins/cache/coderivy/bc-harness-py/<version>/scripts/ralph.py. Safety: ralph's sessions run unattended with full permissions. Since 0.14.0 a real run on main or master stops before phase 1 and prints the git switch -c command to run first; --allow-main runs anyway.
 
 ## 15. Two windows: the CLI builds, Claude Desktop follows along (original slide 14)
 

@@ -1,4 +1,11 @@
-# Beer and Code Harness (`bc-harness`)
+# bc-harness-py
+
+> **Origem.** O bc-harness-py é um port independente em Python do
+> [beer-and-code-harness](https://github.com/beerandcodeteam/beer-and-code-harness) (`bc-harness`), criado pela
+> Beer and Code e publicado sob a licença MIT. A Coder Ivy fez este port e o mantém. Não é uma edição oficial:
+> a Beer and Code não o mantém, não dá suporte a ele nem o endossa. Para dúvidas e bugs, abra uma issue
+> [neste repositório](https://github.com/coderivy-ai/bc-harness-py/issues), não no original. A lista do que mudou em relação ao original está no
+> [README em inglês](README.md).
 
 Plugin de [Claude Code](https://claude.com/claude-code) com comandos, agentes e scripts para levar um projeto da ideia à implementação de forma estruturada: especificação formal, planejamento em fases e execução autônoma com validação mecânica — sem abrir mão do controle humano nos pontos de decisão.
 
@@ -52,7 +59,7 @@ Enquanto o ralph roda, peça à sessão do Desktop apenas que **leia**: dois age
 
 ## Instalação
 
-Este repositório é ao mesmo tempo um plugin de Claude Code (`.claude-plugin/plugin.json`, nome `bc-harness-py`) e o seu próprio marketplace (`.claude-plugin/marketplace.json`, nome `beer-and-code`). Antes, é preciso o Claude Code instalado e com login feito:
+Este repositório é ao mesmo tempo um plugin de Claude Code (`.claude-plugin/plugin.json`, nome `bc-harness-py`) e o seu próprio marketplace (`.claude-plugin/marketplace.json`, nome `coderivy`). Antes, é preciso o Claude Code instalado e com login feito:
 
 ```
 # Windows (PowerShell)
@@ -67,24 +74,26 @@ Depois instale o plugin uma vez por máquina, a partir deste repositório no Git
 
 ```
 claude plugin marketplace add coderivy-ai/bc-harness-py
-claude plugin install bc-harness-py@beer-and-code
+claude plugin install bc-harness-py@coderivy
 ```
 
-O repositório é privado: sua conta do GitHub precisa de acesso de leitura, e o git precisa estar autenticado no GitHub, porque o Claude Code o clona com git. É instalada a branch padrão, `main`. Reinicie o Claude Code em seguida e digite `/bc-harness-py:` para ver os comandos. `claude plugin list` mostra a versão instalada. Para receber uma versão nova, rode `claude plugin marketplace update beer-and-code` e reinicie.
+O repositório é privado: sua conta do GitHub precisa de acesso de leitura, e o git precisa estar autenticado no GitHub, porque o Claude Code o clona com git. É instalada a branch padrão, `main`. Reinicie o Claude Code em seguida e digite `/bc-harness-py:` para ver os comandos. `claude plugin list` mostra a versão instalada. Para receber uma versão nova, rode `claude plugin marketplace update coderivy`, depois `claude plugin update bc-harness-py@coderivy`, e reinicie: o primeiro comando só atualiza o catálogo; o segundo atualiza o plugin.
 
-O plugin é copiado para `~/.claude/plugins/cache/beer-and-code/bc-harness-py/<versão>/`, onde fica o `scripts/ralph.py` (o `/prepare` mostra o comando exato do ralph para cada projeto). Cada versão ganha a própria pasta, então depois de uma atualização um comando do ralph salvo continua apontando para a antiga.
+O plugin é copiado para `~/.claude/plugins/cache/coderivy/bc-harness-py/<versão>/`, onde fica o `scripts/ralph.py` (o `/prepare` mostra o comando exato do ralph para cada projeto). Cada versão ganha a própria pasta, então depois de uma atualização um comando do ralph salvo continua apontando para a antiga.
 
-**Trocando uma cópia local antiga.** Se você instalou o plugin antes a partir de uma pasta (uma cópia de `beer-and-code-harness-python`), as duas instalações usam o nome de marketplace `beer-and-code`, então remova a antiga primeiro e depois adicione este repositório:
+**Trocando o nome antigo do marketplace.** Até a 0.16.0 este marketplace se chamava `beer-and-code`, o mesmo nome do projeto original. Se você instalou o plugin nessa época, ou a partir de uma pasta local (uma cópia de `beer-and-code-harness-python`), remova essa instalação primeiro e depois adicione este repositório:
 
 ```
 claude plugin uninstall bc-harness-py@beer-and-code
 claude plugin marketplace remove beer-and-code
 claude plugin marketplace add coderivy-ai/bc-harness-py
-claude plugin install bc-harness-py@beer-and-code
+claude plugin install bc-harness-py@coderivy
 claude plugin marketplace list
 ```
 
-O último comando deve mostrar o `beer-and-code` vindo de `coderivy-ai/bc-harness-py`, e o `claude plugin list` deve mostrar a versão 0.9.1 ou mais nova. Reinicie o Claude Code (ou rode `/reload-plugins`). Depois pegue o caminho do ralph na pasta da versão nova, ou rode o `/prepare` de novo: um comando do ralph salvo continua apontando para a versão antiga.
+Se você também usa o harness original, veja antes de onde vem o `beer-and-code` com `claude plugin marketplace list`. Quando for `beerandcodeteam/beer-and-code-harness`, pule o segundo comando: os dois marketplaces agora podem ficar lado a lado.
+
+O último comando deve mostrar o `coderivy` vindo de `coderivy-ai/bc-harness-py`, e o `claude plugin list` deve mostrar a versão 0.16.1 ou mais nova. Reinicie o Claude Code (ou rode `/reload-plugins`). Depois pegue o caminho do ralph na pasta da versão nova, ou rode o `/prepare` de novo: um comando do ralph salvo continua apontando para a versão antiga.
 
 Para trabalhar no próprio plugin, clone este repositório e adicione o marketplace a partir do clone (`claude plugin marketplace add "<caminho do clone>"`): o plugin passa a ser carregado da pasta, e as edições valem depois de `/reload-plugins`.
 
@@ -170,7 +179,7 @@ Características:
 
 ```bash
 /bc-harness-py:prepare --plan .spec/features/<slug>/PHASES.md
-.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<version>/scripts/ralph.py" --step --input .spec/features/<slug>/PHASES.md
+.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/coderivy/bc-harness-py/<version>/scripts/ralph.py" --step --input .spec/features/<slug>/PHASES.md
 ```
 
 ### `/ai-context` — árvore de contexto canônica
@@ -526,7 +535,7 @@ Cada camada mantida `in` vira um requisito do SPEC marcado com o id (`RNF-02 (L0
 
 Corrigido na 0.10.1: o `/plan` terminava mostrando `./ralph.sh …` e `python scripts/ralph.py …`, e nenhum dos dois existe num projeto: o ralph fica no plugin instalado. Agora ele mostra os dois próximos passos reais — `/bc-harness-py:prepare --plan <PHASES.md>` e depois o comando do ralph com o Python do projeto e o caminho absoluto do `ralph.py` no plugin instalado (a versão mais nova em cache). O `/prepare` agora também pega o `ralph.py` do plugin instalado primeiro: uma cópia dentro do projeto não acompanha as atualizações do plugin, então é só o último recurso, com aviso, e o `/prepare` a aponta para que você possa apagá-la.
 
-Corrigido na 0.10.2: o comando do ralph que o `/plan` e o `/prepare` mostram agora é uma linha portável — barras normais, o caminho do plugin via `$HOME`, o Python do projeto como caminho relativo: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<versão>/scripts/ralph.py" --step --input <PHASES.md>`. Roda sem mudanças no Git Bash, bash, zsh e PowerShell (a 0.10.1 mostrava caminhos do Windows com barra invertida, que o Git Bash não roda).
+Corrigido na 0.10.2: o comando do ralph que o `/plan` e o `/prepare` mostram agora é uma linha portável — barras normais, o caminho do plugin via `$HOME`, o Python do projeto como caminho relativo: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/coderivy/bc-harness-py/<versão>/scripts/ralph.py" --step --input <PHASES.md>`. Roda sem mudanças no Git Bash, bash, zsh e PowerShell (a 0.10.1 mostrava caminhos do Windows com barra invertida, que o Git Bash não roda).
 
 Novo na 0.11.0 — baseline do gate 2. Um teste que já falha antes de uma fase não é culpa dela, mas o gate 2 reprovava a fase mesmo assim e começava ciclos de correção que reescreviam testes sem relação dentro do commit da feature. Agora, antes da primeira fase de uma execução, o `ralph.py` roda a suíte uma vez e registra quais testes já falham:
 
@@ -545,7 +554,7 @@ Novo na 0.11.0 — baseline do gate 2. Um teste que já falha antes de uma fase 
 - `--baseline off` (ou `RALPH_BASELINE=off`) desliga.
 
 Corrigido na 0.11.1, a partir da primeira execução `--step` real com o baseline:
-- **O próximo comando existe.** O relatório final mostrava `python ralph.py --step` e `python ralph.py --summary`, mas nenhum projeto tem um `ralph.py`. Agora mostra o comando que roda o mesmo `ralph.py`, na forma portável que o `/plan` mostra: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/<versão>/scripts/ralph.py" --step --input <PHASES.md>`.
+- **O próximo comando existe.** O relatório final mostrava `python ralph.py --step` e `python ralph.py --summary`, mas nenhum projeto tem um `ralph.py`. Agora mostra o comando que roda o mesmo `ralph.py`, na forma portável que o `/plan` mostra: `.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/coderivy/bc-harness-py/<versão>/scripts/ralph.py" --step --input <PHASES.md>`.
 - **Um log salvo mantém o baseline.** A impressão digital agora é o conteúdo rastreado mais o `git status`, deixando de fora `.spec/` e `.phases/`. Salvar o log de uma fase em `.spec/logs/`, ou commitá-lo, não faz mais o próximo `--step` rodar a suíte inteira de novo; uma mudança no código ainda faz.
 - **O commit de uma fase contém só os arquivos dela.** Arquivos que já estavam alterados ou fora do git antes da fase começar — um log salvo, edições suas — ficam fora do commit e são listados (`Left out of the commit — changed before this phase started`). Um arquivo que você editou e a fase também edita entra inteiro.
 
@@ -571,6 +580,8 @@ Novo na 0.13.0 — `--scope-check deny`. O scope check (0.7.6) avisa depois de u
 - **Como:** cada sessão de implementação, ciclos de correção incluídos, começa com `--settings .phases/protect-settings.json`, um hook PreToolUse que roda `ralph.py --protect-hook`. O Claude Code o inicia diretamente, sem shell, então no Windows não precisa de Git Bash. Hooks rodam também com `--dangerously-skip-permissions`.
 - **O que o agente vê:** o motivo (`.env` is a protected file … so the edit was blocked); ele continua na mesma sessão. Depois da fase o ralph lista o que bloqueou (`scope check: blocked 2 edit(s) of protected files`), também no log da fase.
 - **Fora do alcance:** comandos de shell — um redirecionamento no `Bash` ainda pode escrever um arquivo protegido, e o aviso depois da fase continua listando. O verificador (não edita) e as sessões `[c]hoose` (editam o plano e sua spec, por desenho) não recebem o hook. Para limites que o agente não consegue contornar, rode o ralph num sandbox ou contêiner.
+
+Mudou na 0.16.1 — autoria e nome do marketplace; o `ralph.py` não mudou. O marketplace agora se chama `coderivy` (era `beer-and-code`, o nome do marketplace do projeto original, então os dois não podiam ser instalados juntos): instale com `bc-harness-py@coderivy`, e veja [Instalação](#instalação) para trocar. Os manifestos indicam a Coder Ivy como autora, com este repositório como contato, e o README e a LICENSE dizem que este é um port independente do harness da Beer and Code. A pasta do plugin no cache muda junto com o nome, então pegue o comando do ralph de novo no `/prepare`. As instruções de atualização estavam erradas e foram corrigidas: uma versão nova precisa de `claude plugin marketplace update coderivy` **e** `claude plugin update bc-harness-py@coderivy`.
 
 Novo na 0.16.0 — planos melhores. Adaptado das skills brainstorming e writing-plans do [superpowers](https://github.com/obra/superpowers) (MIT, Jesse Vincent).
 
@@ -697,3 +708,7 @@ Sobre o `check-init-drift.sh`: os quatro `commands/init/*.md` **inlinam de prop�
 - **Sem escrita em git pelos comandos** — o desenvolvedor revisa com `git diff` e commita manualmente. O único que commita é o ralph, por design (um commit por fase validada).
 - **Sem segredos** — `.env` nunca é lido; nomes de variáveis vêm de `.env.example`.
 - **Staleness explícita, nunca bloqueante** — stamps sha256 detectam insumos desatualizados; a decisão é sempre do desenvolvedor.
+
+## Licença
+
+[MIT](LICENSE). O [beer-and-code-harness](https://github.com/beerandcodeteam/beer-and-code-harness) original é copyright (c) 2026 Beer and Code; o port em Python e as modificações posteriores são copyright (c) 2026 Coder Ivy.

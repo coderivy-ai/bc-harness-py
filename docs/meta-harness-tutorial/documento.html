@@ -62,6 +62,7 @@
 <p><strong>New in 0.7.7:</strong> <code>--strict-mcp</code>, off by default. With it, the implementation and <code>[c]hoose</code> sessions load no MCP server, or only those of each <code>--mcp-config FILE</code>. Without it they load every server you configured; the verifier always runs strict. <strong>0.7.8</strong> adds <code>--model</code> for the implementation sessions. <strong>0.8.0</strong> adds <code>--summary</code> (6.1). <strong>0.9.0</strong> adds gate 2b: every test the plan names must exist, or a fix cycle writes it (6.2). <strong>0.11.0</strong> adds a gate 2 baseline (6.1); <strong>0.12.0</strong> a cost cap, <code>--appetite-cost</code> (6.4); <strong>0.13.0</strong> <code>--scope-check deny</code> (6.2); <strong>0.14.0</strong> rulings, fix-cycle memory, <code>--fix-model</code> (6.1) and a stop on main (8); <strong>0.15.0</strong> gate 4, a code review of each phase (6.1); <strong>0.16.0</strong> better plans: approaches, non-goals, <code>Interfaces:</code> lines and Global Constraints (4.4, 11).</p>
 <h2 id="the-process-at-a-glance">1. The process at a glance</h2>
 <p>The bc-harness is a Claude Code plugin that turns an idea into a tested application in a controlled way. It does not write code from a vague request: it first builds a specification with you, splits it into phases, and then lets an autonomous loop implement one phase per fresh session, checking each one with gates it runs itself.</p>
+<p><strong>Where it comes from.</strong> bc-harness-py is an independent Python port of <code>beer-and-code-harness</code>, created by Beer and Code and published under the MIT license. Coder Ivy made the port and maintains it; it is not an official edition. Send questions to <code>github.com/coderivy-ai/bc-harness-py</code>, not to Beer and Code.</p>
 <p>This guide describes that process from the developer's side: what the harness does at each stage, what it needs from you, and how to recognize and handle what it cannot see. The examples come from a real build — College Harness, an academic system built as a FastAPI API and a React web client — and are shown in boxes like the one below. The full record of that build is the companion tutorial.</p>
 <ul class="pontos callout">
   <li><p><strong>College Harness example:</strong> College Harness took 24 ralph phases (14 API, 10 web), about 4.5 hours of agent time, and ended with 406 automated tests. The developer's work was answering the /init interviews, preparing two projects, reviewing every phase, and routing about a dozen gaps back to the specification.</p></li>
@@ -171,23 +172,23 @@ curl -fsSL https://claude.ai/install.sh | bash</pre>
   <li><strong>4. Install the plugin</strong> from its private GitHub repository. Your GitHub account needs read access to <code>coderivy-ai/bc-harness-py</code>, and git must be signed in to GitHub, because Claude Code clones the repository with git:</li>
 </ul>
 <pre class="codigo">claude plugin marketplace add coderivy-ai/bc-harness-py
-claude plugin install bc-harness-py@beer-and-code</pre>
+claude plugin install bc-harness-py@coderivy</pre>
 <ul class="pontos">
-  <li><strong>5. Restart Claude Code</strong> and type <code>/bc-harness-py:</code> in it: it offers <code>init</code>, <code>plan</code>, <code>prepare</code> and <code>ai-context</code>. Later, <code>claude plugin marketplace update beer-and-code</code> fetches a newer version of the plugin.</li>
-  <li><strong>6. Find ralph.py.</strong> It ships inside the installed plugin, in a folder named after the plugin's version: <code>~/.claude/plugins/cache/beer-and-code/bc-harness-py/&lt;version&gt;/scripts/ralph.py</code> (on Windows, <code>~</code> is your user folder). You rarely type it: <code>/prepare</code> ends by printing the exact ralph command for your project. It runs in a terminal at the project root, with the project's own Python, for example (the same line works in Git Bash and PowerShell):</li>
+  <li><strong>5. Restart Claude Code</strong> and type <code>/bc-harness-py:</code> in it: it offers <code>init</code>, <code>plan</code>, <code>prepare</code> and <code>ai-context</code>. Later, <code>claude plugin marketplace update coderivy</code> and then <code>claude plugin update bc-harness-py@coderivy</code> install a newer version; restart again after them.</li>
+  <li><strong>6. Find ralph.py.</strong> It ships inside the installed plugin, in a folder named after the plugin's version: <code>~/.claude/plugins/cache/coderivy/bc-harness-py/&lt;version&gt;/scripts/ralph.py</code> (on Windows, <code>~</code> is your user folder). You rarely type it: <code>/prepare</code> ends by printing the exact ralph command for your project. It runs in a terminal at the project root, with the project's own Python, for example (the same line works in Git Bash and PowerShell):</li>
 </ul>
-<pre class="codigo">.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/beer-and-code/bc-harness-py/0.16.0/scripts/ralph.py" --step</pre>
+<pre class="codigo">.venv/Scripts/python.exe "$HOME/.claude/plugins/cache/coderivy/bc-harness-py/0.16.1/scripts/ralph.py" --step</pre>
 <ul class="pontos">
-  <li>The version is part of the path: after <code>claude plugin marketplace update beer-and-code</code> the new version gets its own folder next to the old one, so a saved command keeps running the old ralph. Use the newest folder, or run <code>/prepare</code> again. The cache is a copy taken at install time: don't edit it.</li>
-  <li><strong>Switching from an older local copy.</strong> If you installed the plugin earlier from a folder (a copy of <code>beer-and-code-harness-python</code>), both installs use the marketplace name <code>beer-and-code</code>, so remove the old one first, then add the repository:</li>
+  <li>The version is part of the path: after <code>claude plugin update</code> the new version gets its own folder next to the old one, so a saved command keeps running the old ralph. Use the newest folder, or run <code>/prepare</code> again. The cache is a copy taken at install time: don't edit it.</li>
+  <li><strong>Switching from the old marketplace name.</strong> Up to 0.16.0 this marketplace was called <code>beer-and-code</code>, like the original project's. If you installed the plugin then, or from a local folder, remove that install first, then add the repository. If <code>claude plugin marketplace list</code> shows <code>beer-and-code</code> coming from <code>beerandcodeteam/beer-and-code-harness</code>, that is the original harness: skip the second command:</li>
 </ul>
 <pre class="codigo">claude plugin uninstall bc-harness-py@beer-and-code
 claude plugin marketplace remove beer-and-code
 claude plugin marketplace add coderivy-ai/bc-harness-py
-claude plugin install bc-harness-py@beer-and-code
+claude plugin install bc-harness-py@coderivy
 claude plugin marketplace list</pre>
 <ul class="pontos">
-  <li>The last command should show <code>beer-and-code</code> coming from <code>coderivy-ai/bc-harness-py</code>, and <code>claude plugin list</code> version 0.9.1 or later. Restart Claude Code, then take ralph's path from the new version folder or run <code>/prepare</code> again.</li>
+  <li>The last command should show <code>coderivy</code> coming from <code>coderivy-ai/bc-harness-py</code>, and <code>claude plugin list</code> version 0.16.1 or later. Restart Claude Code, then take ralph's path from the new version folder or run <code>/prepare</code> again.</li>
 </ul>
 <h3 id="decisions-to-make-up-front">Decisions to make up front</h3>
 <p>The <code>/init</code> interviews will ask about these. Decide them before you start, because they shape every document that follows (<a href="#tabela-4">Table 4</a>):</p>

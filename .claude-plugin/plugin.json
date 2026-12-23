@@ -1,10 +1,12 @@
 {
   "name": "bc-harness-py",
-  "version": "0.16.0",
-  "description": "Beer and Code harness (Python edition) — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects.",
+  "version": "0.16.1",
+  "description": "Independent Python port of the Beer and Code harness, maintained by Coder Ivy — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects.",
   "author": {
-    "name": "Beer and Code",
-    "email": "administrador@beerandcode.com.br"
+    "name": "Coder Ivy",
+    "url": "https://github.com/coderivy-ai/bc-harness-py"
   },
+  "homepage": "https://github.com/coderivy-ai/bc-harness-py",
+  "repository": "https://github.com/coderivy-ai/bc-harness-py",
   "license": "MIT"
 }

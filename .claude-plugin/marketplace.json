@@ -1,18 +1,18 @@
 {
-  "name": "beer-and-code",
+  "name": "coderivy",
   "owner": {
-    "name": "Beer and Code",
-    "email": "administrador@beerandcode.com.br"
+    "name": "Coder Ivy",
+    "url": "https://github.com/coderivy-ai/bc-harness-py"
   },
   "metadata": {
-    "description": "Beer and Code harness (Python edition) marketplace — commands, scripts, and hooks for building robust, tested, real-world-proven projects.",
-    "version": "0.16.0"
+    "description": "Coder Ivy marketplace — bc-harness-py, an independent Python port of the Beer and Code harness.",
+    "version": "0.16.1"
   },
   "plugins": [
     {
       "name": "bc-harness-py",
       "source": "./",
-      "description": "Beer and Code harness (Python edition) — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects."
+      "description": "Independent Python port of the Beer and Code harness, maintained by Coder Ivy — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects."
     }
   ]
 }
