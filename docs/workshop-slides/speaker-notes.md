@@ -40,7 +40,7 @@ Three places. In Claude Code, the plugin: four commands are routers that ask you
 
 ## 10. Five pieces you will use (original slide 9)
 
-Four slash commands inside Claude Code, and ralph, a Python script you start from a terminal. Since 0.16.0 /plan also offers 2-3 approaches with their trade-offs and asks for goals, non-goals and anti-goals; each task gets an Interfaces line with exact signatures, and PHASES.md lists the Global Constraints and Review Focus that ralph hands to its sessions and its reviewer.
+Four slash commands inside Claude Code, and ralph, a Python script you start from a terminal. Since 0.16.0 /plan also offers 2-3 approaches with their trade-offs and asks for goals, non-goals and anti-goals; each task gets an Interfaces line with exact signatures, and PHASES.md lists the Global Constraints and Review Focus that ralph hands to its sessions and its reviewer. Since 0.17.0 the plugin also installs in Codex, where the commands are skills such as $bc-plan, and ralph.py can run its sessions with Codex (--engine codex). This workshop uses Claude Code.
 
 ## 11. ralph checks every phase with four gates (original slide 10)
 
@@ -116,7 +116,7 @@ Commands are typed in Claude Code; ralph options go on the ralph command in its 
 
 ## 29. Cheat sheet: ralph options (original slide 27, part 2 of 2)
 
-Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. --fix-model (0.14.0) runs only a phase's last attempt on another model, e.g. --model sonnet --fix-model opus; every fix cycle is also told what the earlier attempts tried. --review fix (0.15.0) sends gate 4's critical and important findings to one fix cycle; --final-review reviews the whole branch after the last phase.
+Commands are typed in Claude Code; ralph options go on the ralph command in its own terminal. --scope-check deny (plugin 0.13.0) blocks the agent's edits of protected files such as .env and CLAUDE.md while a phase runs, unless the phase names them; shell commands are not checked, so the scope-check warning after the phase still matters. --fix-model (0.14.0) runs only a phase's last attempt on another model, e.g. --model sonnet --fix-model opus; every fix cycle is also told what the earlier attempts tried. --review fix (0.15.0) sends gate 4's critical and important findings to one fix cycle; --final-review reviews the whole branch after the last phase. --engine codex (0.17.0) runs the sessions with Codex instead of Claude Code: cap the cost in tokens there, and note that --scope-check deny is refused.
 
 ## 30. Pick your track and start (original slide 28)
 

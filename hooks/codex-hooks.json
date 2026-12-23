@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${PLUGIN_ROOT}/scripts/venv-guard.sh\"",
+            "commandWindows": "python \"$env:PLUGIN_ROOT/scripts/venv_guard.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking project virtual environment"
+          }
+        ]
+      }
+    ]
+  }
+}

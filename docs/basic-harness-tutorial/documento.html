@@ -24,7 +24,7 @@
   <ul class="pontos">
     <li><strong>What you will find:</strong> how a coding agent works and why it fails; the Claude Code building blocks (commands, plugins, subagents, hooks); what a harness is and what the bc-harness adds; specifying before coding; ralph's phases and gates; the engineering basics the gates rely on; the developer's job; and the Library Loans API, a practice project with every human interaction illustrated.</li>
     <li><strong>Who it is for:</strong> a computer-science student or junior developer who knows Python and basic git, and has not used an AI coding agent or the bc-harness before.</li>
-    <li><strong>How to use it:</strong> start with chapter 0 (set up your machine, sign in to Claude Code and install the plugin), then read chapters 1–9 in order (each ends with a few questions; answers in Appendix C), then build the practice project of chapter 10 with the meta-harness tutorial open beside this one. Use the bc-harness plugin 0.16.1 or later.</li>
+    <li><strong>How to use it:</strong> start with chapter 0 (set up your machine, sign in to Claude Code and install the plugin), then read chapters 1–9 in order (each ends with a few questions; answers in Appendix C), then build the practice project of chapter 10 with the meta-harness tutorial open beside this one. Use the bc-harness plugin 0.17.0 or later.</li>
     <li><strong>Illustrations:</strong> boxes titled <strong>Real excerpt</strong> are copied from real runs — the College Harness build recorded in the companion tutorial, the preparation of data-engine, and a dry run of the practice project's own plan. Boxes titled <strong>Example — Library Loans</strong> belong to the practice project.</li>
     <li><strong>Version:</strong> 7 (2026-10-16). Gives a clearer answer to Q6.1 and says where <code>CLAUDE.md</code> and <code>AGENTS.md</code> go (§10.6). Version 6 added a box on using the login token (§10.9); version 5 completed the commands of the <strong>Integrate</strong> step; version 4 (2026-10-13) added the sign-in step (§0.1) and explained where ralph's path comes from (§10.8); version 3 (2026-10-09) added a box on using a venv (§0.5) and accepted Python 3.12 or newer; version 2 (2026-10-07) added chapter 0, §1.1–1.2 and the guided labs of chapters 2 and 4.</li>
   </ul>
@@ -80,7 +80,7 @@
   <p>The bc-harness (explained in §1.1) reaches Claude Code as a <strong>plugin</strong>. A plugin is installed from a <strong>marketplace</strong>, which is just a catalog — here, its repository on GitHub. The repository is private: your GitHub account needs read access to <code>coderivy-ai/bc-harness-py</code>, and git must be signed in to GitHub, because Claude Code downloads the plugin with git. Two commands, run in any terminal, do it:</p>
   <pre class="codigo">claude plugin marketplace add coderivy-ai/bc-harness-py
 claude plugin install bc-harness-py@coderivy</pre>
-  <p>Close Claude Code and start it again: a plugin is loaded when a session starts. Then check it. Start <code>claude</code>, type <code>/bc-harness-py:</code> and look at the list that appears: it should offer <code>init</code>, <code>prepare</code>, <code>plan</code> and <code>ai-context</code>. The plugin's version must be <strong>0.16.1 or later</strong>; <code>claude plugin list</code> shows it. To get a newer version later, run <code>claude plugin marketplace update coderivy</code> and then <code>claude plugin update bc-harness-py@coderivy</code>, and restart.</p>
+  <p>Close Claude Code and start it again: a plugin is loaded when a session starts. Then check it. Start <code>claude</code>, type <code>/bc-harness-py:</code> and look at the list that appears: it should offer <code>init</code>, <code>prepare</code>, <code>plan</code> and <code>ai-context</code>. The plugin's version must be <strong>0.17.0 or later</strong>; <code>claude plugin list</code> shows it. To get a newer version later, run <code>claude plugin marketplace update coderivy</code> and then <code>claude plugin update bc-harness-py@coderivy</code>, and restart.</p>
   <p><strong>Watch out:</strong> You will not use the plugin's commands until chapter 10. Chapters 2 and 4 are done by hand with plain Claude Code, on purpose: you build the pieces yourself first, so that later you recognize what the commands generate for you. Having the plugin installed does no harm in the meantime.</p>
   <h3 id="s0-3">0.3 The lab folder</h3>
   <p>Every exercise in this guide goes in its own subfolder of one folder, so that nothing mixes with real projects and everything can be deleted at the end. Inside the folder where you keep your projects, create:</p>
@@ -152,7 +152,7 @@ claude plugin install bc-harness-py@coderivy</pre>
       </tbody>
     </table>
   </div>
-  <p>What it produces is, above all, <strong>files</strong>: a specification in <code>.spec/</code>, a build plan, conventions in <code>CLAUDE.md</code>, and a <code>.claude/</code> folder of tooling. The code is built from those files, one small phase at a time. The rest of this guide explains each piece in the order you need it, and chapter 10 uses all of them.</p>
+  <p>What it produces is, above all, <strong>files</strong>: a specification in <code>.spec/</code>, a build plan, conventions in <code>CLAUDE.md</code>, and a <code>.claude/</code> folder of tooling. The code is built from those files, one small phase at a time. The rest of this guide explains each piece in the order you need it, and chapter 10 uses all of them. Since 0.17.0 the harness also works with Codex; this guide uses Claude Code throughout.</p>
   <h3 id="s1-2">1.2 Words you'll meet before they're explained</h3>
   <p>A few terms appear in the next chapters before their own chapter explains them. Here is one line for each, so none of them blocks you; come back to this table whenever one shows up (<a href="#tabela-5">Table 5</a>).</p>
   <div class="tabela-bloco" id="tabela-5">
@@ -670,7 +670,7 @@ Decimal('2.68')</pre>
       </tbody>
     </table>
   </div>
-  <p>The plugin (0.16.1 or later) must already be installed, as in §0.2; if typing <code>/bc-harness-py:</code> in Claude Code lists no commands, go back and do that first. Then create the project folder in your lab folder and start:</p>
+  <p>The plugin (0.17.0 or later) must already be installed, as in §0.2; if typing <code>/bc-harness-py:</code> in Claude Code lists no commands, go back and do that first. Then create the project folder in your lab folder and start:</p>
   <pre class="codigo">cd "&lt;your projects folder&gt;/harness-lab"
 mkdir -p library-loans-api &amp;&amp; cd library-loans-api
 git init &amp;&amp; git switch -c feat/first-build
@@ -793,7 +793,7 @@ claude                      # then, inside Claude Code:
   <p>ralph is a Python script, <code>ralph.py</code>, that lives inside the plugin you installed in §0.2, not inside your project. Claude Code keeps installed plugins in a folder under <code>~/.claude/plugins/</code>, in a subfolder per plugin version, so you first <strong>find the script's path</strong> and keep it in a variable named <code>RALPH</code>. Run this in Git Bash, in your project folder (<code>library-loans-api</code>):</p>
   <pre class="codigo">RALPH=$(find ~/.claude/plugins -path '*bc-harness*' -name ralph.py | sort -V | tail -1)
 echo "$RALPH"</pre>
-  <p><code>find</code> lists every <code>ralph.py</code> it finds in the plugin folders, <code>sort -V | tail -1</code> keeps the newest version, and <code>echo</code> shows you the result: a path such as <code>/c/Users/&lt;you&gt;/.claude/plugins/cache/coderivy/bc-harness-py/0.16.1/scripts/ralph.py</code>. If <code>echo</code> prints nothing, the plugin is not installed: go back to §0.2 and check <code>claude plugin list</code>. Now run ralph with the project's own Python and that path (the variable holds it for you, so you never type it):</p>
+  <p><code>find</code> lists every <code>ralph.py</code> it finds in the plugin folders, <code>sort -V | tail -1</code> keeps the newest version, and <code>echo</code> shows you the result: a path such as <code>/c/Users/&lt;you&gt;/.claude/plugins/cache/coderivy/bc-harness-py/0.17.0/scripts/ralph.py</code>. If <code>echo</code> prints nothing, the plugin is not installed: go back to §0.2 and check <code>claude plugin list</code>. Now run ralph with the project's own Python and that path (the variable holds it for you, so you never type it):</p>
   <pre class="codigo">.venv/Scripts/python.exe "$RALPH" --dry-run --yes
 .venv/Scripts/python.exe "$RALPH" --step --yes        # one phase, then review</pre>
   <p><code>RALPH</code> lasts only as long as that terminal window: in a new window, run the first line again. The options are in chapter 7: <code>--dry-run</code> splits the plan and writes the prompts without running anything, and <code>--step</code> runs the next phase and stops for your review.</p>

@@ -1,6 +1,6 @@
 {
   "name": "bc-harness-py",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "description": "Independent Python port of the Beer and Code harness, maintained by Coder Ivy — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects.",
   "author": {
     "name": "Coder Ivy",

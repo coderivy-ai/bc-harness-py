@@ -114,7 +114,7 @@ loop beside ralph.sh; since 0.7.0 it has the same four gates, the independent
 verifier included, and it has added more since (gate 2b, the gate 2 baseline,
 the scope check, the appetite, cost reports). It is Python rather than bash so
 it runs natively on Windows without Git Bash, and so a Python project has one
-less moving part. ralph.sh keeps its live dashboard and the codex engine.
+less moving part. Both runners support Codex and Claude; ralph.sh keeps its live dashboard.
 
 Usage limits are handled like ralph.sh does: when the account hits its limit, the
 script waits for the reset and re-runs the same attempt without consuming a
@@ -184,6 +184,11 @@ sections above its first phase, as /plan writes them into PHASES.md. ralph hands
 constraints to every implementation session and fix cycle, and the constraints, the review
 focus and the plan's no-gos to the gate 4 reviewer. The phase prompt and the verifier point at
 each task's `Interfaces:` line (Consumes / Produces, exact signatures) as binding.
+
+New in 0.17.0. --engine codex (RALPH_ENGINE=codex) runs every session with the Codex CLI
+(`codex exec --json`) instead of Claude Code, which stays the default. Codex reports tokens,
+not dollars, so a cost cap must be in tokens. --strict-mcp, --mcp-config and --scope-check deny
+work only with Claude and stop a Codex run. `.codex/` and `.agents/` are protected files too.
 
 Gates implemented here:
     0. the engine actually finished
@@ -280,6 +285,7 @@ PRESERVED_STATE = (PROGRESS_FILE, APPETITE_LEDGER, DISCOVERED_FILE, FAILED_FILE,
                    REVIEWS_FILE)
 BUDGET_STOP_EXIT = 3
 MAX_RETRIES = 2
+ENGINE = "claude"  # selected in main; also used by discovered-work sessions
 ENGINE_SECONDS = 0.0   # engine wall time of the current process, read by run_phase
 ENGINE_ERROR = ""      # why the last engine run failed gate 0 ("" = it did not)
 # A session that runs longer than this is killed and fails gate 0. Seconds;
@@ -409,6 +415,7 @@ class Usage:
     cache_read: int = 0    # input tokens read from the prompt cache
     output: int = 0
     reported: bool = False  # at least one session reported its usage
+    cost_known: bool = True  # Codex reports tokens, not dollar cost
 
     @classmethod
     def from_event(cls, event: dict) -> Usage | None:
@@ -425,7 +432,7 @@ class Usage:
 
         return cls(float(cost) if isinstance(cost, (int, float)) else 0.0, count("input_tokens"),
                    count("cache_creation_input_tokens"), count("cache_read_input_tokens"),
-                   count("output_tokens"), True)
+                   count("output_tokens"), True, isinstance(cost, (int, float)))
 
     @staticmethod
     def combine(earlier: Usage | None, later: Usage | None) -> Usage | None:
@@ -442,7 +449,7 @@ class Usage:
             return earlier
         return Usage(max(earlier.cost_usd, later.cost_usd), earlier.input + later.input,
                      earlier.cache_write + later.cache_write, earlier.cache_read + later.cache_read,
-                     earlier.output + later.output, True)
+                     earlier.output + later.output, True, earlier.cost_known and later.cost_known)
 
     def add(self, other: Usage | None) -> None:
         if other is None or not other.reported:
@@ -453,22 +460,23 @@ class Usage:
         self.cache_read += other.cache_read
         self.output += other.output
         self.reported = True
+        self.cost_known = self.cost_known and other.cost_known
 
     def copy(self) -> Usage:
-        return Usage(self.cost_usd, self.input, self.cache_write, self.cache_read, self.output, self.reported)
+        return Usage(self.cost_usd, self.input, self.cache_write, self.cache_read, self.output, self.reported, self.cost_known)
 
     def since(self, earlier: Usage) -> Usage:
         """What was spent after the `earlier` snapshot of the same running total."""
         return Usage(self.cost_usd - earlier.cost_usd, self.input - earlier.input,
                      self.cache_write - earlier.cache_write, self.cache_read - earlier.cache_read,
-                     self.output - earlier.output, self.reported and self != earlier)
+                     self.output - earlier.output, self.reported and self != earlier, self.cost_known)
 
     @property
     def total_input(self) -> int:
         return self.input + self.cache_write + self.cache_read
 
     def short(self) -> str:
-        return f"${self.cost_usd:.2f}"
+        return f"${self.cost_usd:.2f}" if self.cost_known else "USD unavailable"
 
     def tokens_text(self) -> str:
         return (f"tokens {format_tokens(self.total_input)} in ({format_tokens(self.cache_read)} from cache)"
@@ -802,7 +810,7 @@ def report_changes(before: dict[str, tuple[int, int]], after: dict[str, tuple[in
 # final report; the phase still completes or fails on gates 0-3 alone.
 # ---------------------------------------------------------------------------
 
-DEFAULT_PROTECTED = (".env", ".env.*", ".claude/", ".spec/", "CLAUDE.md", "AGENTS.md")
+DEFAULT_PROTECTED = (".env", ".env.*", ".claude/", ".codex/", ".agents/", ".spec/", "CLAUDE.md", "AGENTS.md")
 # `.env.example` and friends are templates, meant to be edited — not secrets.
 _TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 _AREA_LABEL = re.compile(
@@ -1331,6 +1339,10 @@ def preflight(engine: str, input_file: Path, dry_run: bool, no_git: bool) -> boo
         fail("Claude Code CLI not found. Install: npm install -g @anthropic-ai/claude-code")
         sys.exit(1)
 
+    if not dry_run and engine == "codex" and shutil.which("codex") is None:
+        fail("Codex CLI not found. Install: npm install -g @openai/codex and run codex login")
+        sys.exit(1)
+
     # Git is a convenience, not a requirement. If it's unavailable or the user
     # opted out, phases still run — the per-phase file report below is what
     # actually tells you what changed.
@@ -1698,11 +1710,95 @@ def session_mcp_args() -> list[str]:
 
 
 def describe_mcp() -> str:
+    if ENGINE == "codex":
+        return "MCP: Codex implementation uses configured servers; read-only sessions ignore user config and are instructed not to use any MCP. Trusted project/system MCP cannot be sandboxed by Ralph."
     if not STRICT_MCP:
         return "MCP: sessions load every MCP server you have configured (--strict-mcp limits them)"
     if not MCP_CONFIGS:
         return "MCP: strict — implementation sessions load no MCP servers"
     return "MCP: strict — implementation sessions load only the servers in " + ", ".join(MCP_CONFIGS)
+
+
+class CodexEvents:
+    """Translate Codex exec JSONL into Ralph's existing internal event protocol.
+
+    The original Codex JSONL is kept on disk. Each adapter owns exactly one turn.
+    """
+    def __init__(self) -> None:
+        self.reply = ""
+        self.failed = False
+        self.commands = set()
+
+    @staticmethod
+    def assistant(block: dict) -> dict:
+        return {"type": "assistant", "message": {"content": [block]}}
+
+    def translate(self, event: dict) -> list[dict]:
+        kind = event.get("type")
+        if kind == "thread.started":
+            return [{"type": "system", "subtype": "init"}]
+        if kind == "turn.failed":
+            self.failed = True
+            detail = event.get("error") or {}
+            return [{"type": "result", "subtype": "turn.failed", "is_error": True,
+                     "result": str(detail.get("message", detail) if isinstance(detail, dict) else detail)}]
+        if kind == "turn.completed":
+            usage = event.get("usage") or {}
+            total = usage.get("input_tokens", 0)
+            cached = usage.get("cached_input_tokens", 0)
+            # Codex input_tokens includes cached input; avoid counting it twice.
+            return [{"type": "result", "subtype": "turn.failed" if self.failed else ("success" if self.reply else "missing agent reply"), "is_error": self.failed or not bool(self.reply),
+                     "result": self.reply, "num_turns": 1,
+                     "usage": {"input_tokens": max(0, total - cached),
+                               "cache_read_input_tokens": cached, "output_tokens": usage.get("output_tokens", 0)}}]
+        if kind in ("item.started", "item.completed"):
+            item = event.get("item") or {}
+            item_kind, ident = item.get("type"), item.get("id", "")
+            if item_kind == "agent_message" and kind == "item.completed":
+                self.reply = item.get("text") or ""
+                return [self.assistant({"type": "text", "text": self.reply})]
+            if item_kind == "command_execution":
+                out = []
+                if ident not in self.commands:
+                    self.commands.add(ident)
+                    out.append(self.assistant({"type": "tool_use", "id": ident, "name": "Bash",
+                                               "input": {"command": item.get("command", "")}}))
+                if kind == "item.completed":
+                    out.append({"type": "user", "message": {"content": [
+                        {"type": "tool_result", "tool_use_id": ident,
+                         "content": item.get("aggregated_output", ""), "is_error": item.get("exit_code") != 0}]}})
+                return out
+            if item_kind == "file_change" and kind == "item.completed":
+                return [self.assistant({"type": "tool_use", "name": "Edit", "id": ident,
+                                        "input": {"file_path": change.get("path", "")}})
+                        for change in item.get("changes", [])]
+        return []
+
+
+def codex_command(role: str, model: str | None = None) -> list[str]:
+    """Native non-interactive Codex; keep implementation inside the workspace."""
+    read_only = role in ("verify", "review", "choose")
+    cmd = [shutil.which("codex") or "codex", "exec", "--json", "--skip-git-repo-check",
+           "--sandbox", "read-only" if read_only else "workspace-write", "-c", 'approval_policy="never"']
+    chosen = {"verify": VERIFY_MODEL, "review": REVIEW_MODEL}.get(role, model or MODEL)
+    if chosen:
+        cmd += ["--model", chosen]
+    if read_only:
+        # Do not load user MCP/plugin configuration for independent readers.
+        # Trusted project/system configuration may still contain MCP servers.
+        cmd += ["--ignore-user-config"]
+    return cmd + ["-"]
+
+
+def codex_prompt(prompt: str, role: str) -> str:
+    if role in ("verify", "review", "choose"):
+        return ("Use only local read/search operations in the read-only sandbox. "
+                "Do not call MCP, plugins, or services; do not modify anything.\n\n" + prompt)
+    prompt = prompt.replace("READ CLAUDE.md before starting", "READ AGENTS.md (or CLAUDE.md if absent) before starting")
+    return ("This is Codex, not Claude Code. Read AGENTS.md first (CLAUDE.md is a fallback). "
+            "If a Claude test-runner subagent is not available, read its instructions in "
+            ".claude/agents/test-runner.md if present and run the exact project test command "
+            "yourself; keep the same compact report. Run the approved formatter/linter on edited in-scope files; the Claude PostToolUse hook is not active. Follow all phase checks.\n\n" + prompt)
 
 
 def run_engine(
@@ -1743,6 +1839,11 @@ def run_engine(
         cmd.insert(1, "--dangerously-skip-permissions")
         cmd += session_model_args(model) + session_mcp_args() + protect_args()
 
+    if engine == "codex":
+        cmd = codex_command(role, model)
+        prompt = codex_prompt(prompt, role)
+    adapter = CodexEvents() if engine == "codex" else None
+
     global ENGINE_SECONDS
     engine_started = time.time()
     events_path = log_path.with_suffix(".jsonl")
@@ -1751,7 +1852,7 @@ def run_engine(
             events_path.open("a", encoding="utf-8") as evfh:
         # Appended after a marker, so a fix cycle no longer overwrites the attempt before it (0.8.0).
         evfh.write(json.dumps({"type": "ralph_session", "role": role,
-                               "started": datetime.now().isoformat(timespec="seconds")}) + "\n")
+                               "started": datetime.now().isoformat(timespec="seconds"), "engine": engine}) + "\n")
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -1791,7 +1892,20 @@ def run_engine(
                                       echo_result=(role == "impl"))
             for line in proc.stdout:
                 evfh.write(line)
-                progress.feed(line)
+                if adapter is None:
+                    progress.feed(line)
+                else:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        progress.feed(line)
+                        continue
+                    if isinstance(event, dict):
+                        if event.get("type") in ("error", "turn.failed"):
+                            logfh.write(line + "\n")
+                        for normalized in adapter.translate(event):
+                            progress.feed(json.dumps(normalized))
+
             proc.wait()
             progress.finish()
         except KeyboardInterrupt:
@@ -2151,7 +2265,25 @@ def _summarize_events(lines: list[str], role: str) -> list[SessionSummary]:
     sessions: list[SessionSummary] = []
     pending: dict[str, tuple[str, str]] = {}   # tool_use_id -> (kind, command)
     current: SessionSummary | None = None
-    for raw in lines:
+    def normalized_lines():
+        adapter = None
+        for raw in lines:
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") == "ralph_session":
+                adapter = CodexEvents() if event.get("engine") == "codex" else None
+                yield raw
+            elif adapter is not None:
+                for item in adapter.translate(event):
+                    yield json.dumps(item)
+            else:
+                yield raw
+
+    for raw in normalized_lines():
         try:
             event = json.loads(raw)
         except json.JSONDecodeError:
@@ -2492,6 +2624,8 @@ def ralph_command(extra: list[str]) -> str:
         shown = '"$HOME/' + script.relative_to(Path.home().resolve()).as_posix() + '"'
     except ValueError:
         shown = _shell_arg(posix(script))
+    if ENGINE != "claude" and "--engine" not in extra and "--summary" not in extra:
+        extra = ["--engine", ENGINE, *extra]
     return " ".join([_shell_arg(python), shown, *(_shell_arg(a) for a in extra)])
 
 
@@ -2812,7 +2946,10 @@ def record_engine_time(input_file: Path, phase: Phase, mark: tuple[float, Usage]
     entry["seconds"] = round(entry["seconds"] + seconds, 1)
     entry["runs"] += 1
     if usage.reported:
-        entry["cost_usd"] = round(entry.get("cost_usd", 0.0) + usage.cost_usd, 6)
+        if usage.cost_known:
+            entry["cost_usd"] = round(entry.get("cost_usd", 0.0) + usage.cost_usd, 6)
+        else:
+            entry["cost_known"] = False
         tokens = entry.setdefault("tokens", {k: 0 for k in usage.ledger()})
         for key, value in usage.ledger().items():
             tokens[key] = tokens.get(key, 0) + value
@@ -2825,7 +2962,7 @@ def entry_usage(entry: dict) -> Usage:
     tokens = entry.get("tokens") or {}
     return Usage(float(entry.get("cost_usd", 0.0)), int(tokens.get("input", 0)), int(tokens.get("cache_write", 0)),
                  int(tokens.get("cache_read", 0)), int(tokens.get("output", 0)),
-                 "cost_usd" in entry or bool(tokens))
+                 "cost_usd" in entry or bool(tokens), entry.get("cost_known", True))
 
 
 def plan_usage(input_file: Path) -> Usage:
@@ -3264,9 +3401,38 @@ def _phase_split_by_status() -> tuple[list[str], list[str]]:
 
 
 def _run_claude_text(prompt: str, read_only: bool, timeout: int = 1800) -> str | None:
-    """One short, non-streaming Claude session; returns its reply, or None on failure."""
+    """One short session with the selected engine; returns its reply or None on failure."""
     env = os.environ.copy()
     env.pop("CLAUDECODE", None)
+    if ENGINE == "codex":
+        started = time.time()
+        global ENGINE_SECONDS
+        try:
+            proc = subprocess.run(codex_command("choose" if read_only else "impl"),
+                                  input=codex_prompt(prompt, "choose" if read_only else "impl"),
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  env=env, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            warn(f"  Codex session failed: {exc}")
+            return None
+        finally:
+            ENGINE_SECONDS += time.time() - started
+        adapter = CodexEvents()
+        result = None
+        for line in proc.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                for normalized in adapter.translate(event):
+                    if normalized.get("type") == "result":
+                        result = normalized
+                        ENGINE_USAGE.add(Usage.from_event(normalized))
+        if proc.returncode or result is None or result.get("is_error"):
+            warn(f"  Codex session failed: {proc.stderr[-300:]}")
+            return None
+        return result.get("result")
     cmd = [shutil.which("claude") or "claude", "-p", "--output-format", "json"]
     if read_only:
         cmd += ["--disallowedTools", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
@@ -3303,7 +3469,7 @@ def choose_solution(item: list[str], input_file: Path) -> bool:
         "done": "\n".join(f"  - {t}" for t in done) or "  (none)",
         "pending": "\n".join(f"  - {t}" for t in pending) or "  (none)",
     }
-    log("  asking Claude for possible solutions (read-only, this can take a minute)...")
+    log("  asking the selected engine for possible solutions (read-only, this can take a minute)...")
     reply = _run_claude_text(PROPOSE_TEMPLATE.format(**fmt), read_only=True)
     options = [(k.lower(), s, d) for k, s, d in _OPTION_LINE.findall(reply or "")]
     if not options:
@@ -3336,7 +3502,7 @@ def choose_solution(item: list[str], input_file: Path) -> bool:
     if _ask(f"  Write this into {input_file} now? (Y/n) ").strip().lower().startswith("n"):
         return False
     before = input_file.read_bytes()
-    log("  updating the plan (Claude edits only the plan and spec files)...")
+    log("  updating the plan (the agent edits only the plan and spec files)...")
     reply = _run_claude_text(APPLY_TEMPLATE.format(decision=f"{summary}\n{details}", **fmt), read_only=False)
     if restore_meta_lines(input_file, before):
         warn("  the plan edit changed the appetite or no-go lines — restored them; a new budget")
@@ -4201,10 +4367,10 @@ def run_phase(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Feed a phase plan to Claude Code, one phase at a time.")
+    parser = argparse.ArgumentParser(description="Feed a phase plan to Claude Code or Codex, one phase at a time.")
     parser.add_argument("--input", help="phase plan to run (default: first of .spec/init/, .spec/, docs/)")
     parser.add_argument("--test-cmd", help="gate 2 test command (default: auto-detected)")
-    parser.add_argument("--engine", default="claude", choices=["claude"], help="implementation engine")
+    parser.add_argument("--engine", default=os.environ.get("RALPH_ENGINE", "claude"), choices=["claude", "codex"], help="implementation engine")
     parser.add_argument("--dry-run", action="store_true", help="split and build prompts without invoking the engine")
     parser.add_argument("--only", help="run just this phase number (e.g. --only 3)")
     parser.add_argument("--step", action="store_true", help="run the next pending phase, then stop")
@@ -4248,7 +4414,7 @@ def main() -> int:
         "attempt that wrote code and passed a real suite), or off. Env: RALPH_VERIFY",
     )
     parser.add_argument("--no-verify", action="store_true", help="same as --verify off")
-    parser.add_argument("--verify-model", help="verifier model (default: sonnet). Env: RALPH_VERIFY_MODEL")
+    parser.add_argument("--verify-model", help="verifier model (Claude: sonnet; Codex: CLI default). Env: RALPH_VERIFY_MODEL")
     parser.add_argument(
         "--model",
         help="model of the implementation sessions, fix cycles and [c]hoose sessions, e.g. opus, "
@@ -4270,7 +4436,7 @@ def main() -> int:
         "phase), fix (critical/important findings go to one fix cycle, then one re-review) or off. "
         "Env: RALPH_REVIEW",
     )
-    parser.add_argument("--review-model", help="reviewer model (default: sonnet). Env: RALPH_REVIEW_MODEL")
+    parser.add_argument("--review-model", help="reviewer model (Claude: sonnet; Codex: CLI default). Env: RALPH_REVIEW_MODEL")
     parser.add_argument(
         "--final-review", action="store_true",
         help="once the plan's last phase is done, review the whole branch against main/master (needs git); "
@@ -4328,6 +4494,8 @@ def main() -> int:
         parser.error("--appetite-cost-unit needs --appetite-cost")
 
     global NO_LIMIT_WAIT, PROGRESS, ENGINE_TIMEOUT, VERIFY_MODE, VERIFY_MODEL, VERIFY_ACCESS, SCOPE_CHECK
+    global ENGINE
+    ENGINE = args.engine
     SCOPE_CHECK = args.scope_check or SCOPE_CHECK
     global TEST_NAMES, BASELINE_MODE
     TEST_NAMES = args.test_names or TEST_NAMES
@@ -4349,14 +4517,14 @@ def main() -> int:
         fail(f"Invalid RALPH_SCOPE_CHECK: '{SCOPE_CHECK}' — use warn, deny or off.")
         return 1
     VERIFY_MODE = "off" if args.no_verify else (args.verify or VERIFY_MODE)
-    VERIFY_MODEL = args.verify_model or VERIFY_MODEL
+    VERIFY_MODEL = args.verify_model or (os.environ.get("RALPH_VERIFY_MODEL", "").strip() if ENGINE == "codex" else VERIFY_MODEL)
     global MODEL, FIX_MODEL, ALLOW_MAIN
     MODEL = (args.model or MODEL).strip()
     FIX_MODEL = (args.fix_model or FIX_MODEL).strip()
     ALLOW_MAIN = ALLOW_MAIN or args.allow_main
     global REVIEW_MODE, REVIEW_MODEL, FINAL_REVIEW
     REVIEW_MODE = args.review or REVIEW_MODE
-    REVIEW_MODEL = (args.review_model or REVIEW_MODEL).strip()
+    REVIEW_MODEL = (args.review_model or (os.environ.get("RALPH_REVIEW_MODEL", "") if ENGINE == "codex" else REVIEW_MODEL)).strip()
     FINAL_REVIEW = FINAL_REVIEW or args.final_review
     if REVIEW_MODE not in ("warn", "fix", "off"):
         fail(f"Invalid RALPH_REVIEW: '{REVIEW_MODE}' — use warn, fix or off.")
@@ -4380,10 +4548,22 @@ def main() -> int:
         if input_file.is_file():
             log(f"Using phase plan: {input_file}")
 
+    if args.engine not in ("claude", "codex"):
+        parser.error("RALPH_ENGINE must be claude or codex")
+    if ENGINE == "codex":
+        if STRICT_MCP or MCP_CONFIGS:
+            parser.error("Codex does not support Ralph's Claude-specific --strict-mcp / --mcp-config flags")
+        if SCOPE_CHECK == "deny":
+            parser.error("Codex does not support Ralph's Claude-specific --scope-check deny; use warn")
+        initial = read_appetite(input_file, args.appetite_phases, args.appetite_minutes,
+                                args.appetite_cost, args.appetite_cost_unit)
+        if initial.cost is not None and initial.cost_unit == "usd":
+            parser.error("Codex reports tokens, not dollar cost; use --appetite-cost 20M or a tokens= cap")
+        warn("Codex reviewers use a read-only filesystem sandbox. For independent review, disable any trusted project/system MCP servers before running Ralph.")
     use_git = preflight(args.engine, input_file, args.dry_run, args.no_git)
     fix_model = f" · {FIX_MODEL} (last fix attempt)" if FIX_MODEL else ""
-    reviewer = f" · {REVIEW_MODEL} (gate 4 reviewer)" if REVIEW_MODE != "off" or FINAL_REVIEW else ""
-    log(f"Model: {MODEL or 'Claude Code default'} (implementation){fix_model} · {VERIFY_MODEL} (gate 3 verifier)"
+    reviewer = f" · {REVIEW_MODEL or 'CLI default'} (gate 4 reviewer)" if REVIEW_MODE != "off" or FINAL_REVIEW else ""
+    log(f"Model: {MODEL or ('Claude Code default' if ENGINE == 'claude' else 'Codex CLI default')} (implementation){fix_model} · {VERIFY_MODEL or 'CLI default'} (gate 3 verifier)"
         f"{reviewer}")
     log({"warn": "Review: gate 4: warn — each phase's diff is reviewed; findings are reported, never fail a phase",
          "fix": "Review: gate 4: fix — critical/important findings go to one fix cycle, then one re-review",
@@ -4489,6 +4669,9 @@ def main() -> int:
             appetite = read_appetite(input_file, args.appetite_phases, args.appetite_minutes,
                                      args.appetite_cost, args.appetite_cost_unit)
         while appetite.declared:
+            if appetite.cost is not None and appetite.cost_unit == "usd" and (ENGINE == "codex" or not plan_usage(input_file).cost_known):
+                warn("USD cost is unavailable for this plan; change the cap to tokens before resuming.")
+                return False
             status = budget_status(input_file, all_phases, appetite)
             if not status.reasons:
                 return True
@@ -4624,10 +4807,9 @@ def main() -> int:
     if not args.dry_run and (completed or failed):
         log(f"What each session did: {ralph_command(['--summary'])}  (also writes .phases/summary.md)")
     if ENGINE_USAGE.reported:
-        plan_cost = sum(e.get("cost_usd", 0.0)
-                        for e in _load_ledger()["plans"].get(input_file.as_posix(), {}).values())
-        log(f"Cost: {ENGINE_USAGE.short()} at API prices · {ENGINE_USAGE.tokens_text()} · "
-            f"${plan_cost:.2f} on this plan so far")
+        unit = " at API prices" if ENGINE_USAGE.cost_known else ""
+        log(f"Cost: {ENGINE_USAGE.short()}{unit} · {ENGINE_USAGE.tokens_text()} · "
+            f"{plan_usage(input_file).short()} on this plan so far")
     if appetite.declared:
         final_status = budget_status(input_file, all_phases, appetite)
         print_budget_report(final_status, appetite)

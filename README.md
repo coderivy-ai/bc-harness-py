@@ -83,6 +83,81 @@ The harness runs in the terminal: the slash commands in Claude Code (the CLI), a
 
 While ralph is running, ask the Desktop session only to **read**: two agents editing the same folder at once overwrite each other's work. Let it edit files or commit only between phases, and only when you ask. Save the terminal output rather than relying on `.phases/logs/`. The gate verdicts, the file list and the final report appear only in the terminal. The tutorial (`docs/meta-harness-Tutorial.docx`, chapter 3) covers this routine in more detail.
 
+## Codex compatibility
+
+This repository also contains an Agent Plugins manifest (`plugin.json`) and
+a repository marketplace (`.agents/plugins/marketplace.json`). The original
+Claude Code manifest, marketplace, commands, agents and hooks remain in place.
+
+### Install in ChatGPT / Codex
+
+1. Open this checked-out repository as a project in the ChatGPT desktop app.
+   Open Plugins, choose the repository marketplace **Coder Ivy**, and install
+   **bc-harness-py**. Restart/reopen the app if the marketplace hasn't appeared.
+   The legacy Claude marketplace remains available for Claude Code.
+2. Trust the plugin's PreToolUse hook when Codex offers the hook review. This
+   enables the virtualenv guard. On Windows it uses Python from PATH;
+   on POSIX it uses Bash. It is a guardrail, not a sandbox.
+3. To execute plans, install the separate Codex CLI if needed
+   (`npm install -g @openai/codex`), then run `codex login` and
+   `codex --version` in your normal terminal. Use a current release.
+4. Open the project to be developed, select the installed plugin/skill, and
+   invoke one of these skills (the names may be plugin-qualified in the picker).
+
+| Claude command | Codex skill |
+|---|---|
+| `/bc-harness-py:init` | `$bc-init` |
+| `/bc-harness-py:init:project-description` | `$bc-project-description` |
+| `/bc-harness-py:init:user-stories` | `$bc-user-stories` |
+| `/bc-harness-py:init:database-schema` | `$bc-database-schema` |
+| `/bc-harness-py:init:project-phases` | `$bc-project-phases` |
+| `/bc-harness-py:plan` | `$bc-plan` |
+| `/bc-harness-py:ai-context` | `$bc-ai-context` |
+| `/bc-harness-py:prepare` | `$bc-prepare` |
+
+The skills reference the same command and agent documents, not copies of
+them. See [Codex workflow adapter](docs/codex-workflows.md) for how tools,
+delegation, confirmation and preparation differ. If Codex subagent support is
+unavailable, the workflow asks whether to use sequential role passes or stop.
+
+### Execute with either engine
+
+From your **target project**, use the actual installed path printed by plan or
+prepare (not a guessed cache version). For example, in PowerShell, using a
+local checkout of the plugin:
+
+```powershell
+$ralph = "C:/path/to/bc-harness-py/scripts/ralph.py"
+.venv/Scripts/python.exe $ralph --engine codex --dry-run --yes --no-git --input .spec/init/project-phases.md
+.venv/Scripts/python.exe $ralph --engine codex --step --input .spec/init/project-phases.md
+.venv/Scripts/python.exe $ralph --engine claude --step --input .spec/init/project-phases.md
+```
+
+Claude remains the default; `RALPH_ENGINE=codex` also selects Codex.
+Ralph's gates, baseline, named tests, retries, review, phase commits and
+discovered-work decisions use the chosen engine; its Codex adapter reads
+`codex exec --json` events and stores the raw stream for `--summary`.
+Models default to the Codex CLI configuration (including verifier/reviewer
+when unspecified); use Codex model IDs, not Claude's `sonnet`/ `opus` aliases.
+The default reader ignores user config, so custom providers may need explicit
+model configuration; trusted project/system MCP may still be available.
+
+**Differences to know before running:** Codex implementation uses a
+workspace-write sandbox with no interactive escalation; review and verification
+use read-only. Disable project/system MCP servers for independent verification:
+the filesystem sandbox alone does not restrict external MCP side effects.
+The Claude-specific `--strict-mcp`, `--mcp-config` and `--scope-check deny`
+are rejected on Codex rather than silently ignored. Scope warnings remain.
+Codex reports token counts, not USD; use a token appetite
+(e.g. `--appetite-cost 20M`), not a dollar cap. The existing Claude test-runner
+and formatting files remain available but are not automatically activated by
+Codex; it follows their test command and runs agreed formatting explicitly.
+The existing Bash runner is unchanged.
+
+Offline tests: `python scripts/test_codex.py` and
+`python scripts/test_ralph_py.py`. Test an installed Codex plugin in a disposable
+project before using automated execution on production code.
+
 ## Installation
 
 This repository is both a Claude Code plugin (`.claude-plugin/plugin.json`, name `bc-harness-py`) and its own marketplace (`.claude-plugin/marketplace.json`, name `coderivy`). You need Claude Code first, signed in:
@@ -119,7 +194,7 @@ claude plugin marketplace list
 
 If you also use the original harness, check first where `beer-and-code` comes from with `claude plugin marketplace list`. When it is `beerandcodeteam/beer-and-code-harness`, skip the second command: the two marketplaces can now stay side by side.
 
-The last command should show `coderivy` coming from `coderivy-ai/bc-harness-py`, and `claude plugin list` should show version 0.16.1 or later. Restart Claude Code (or run `/reload-plugins`). Then take ralph's path from the new version folder, or run `/prepare` again: a saved ralph command still points at the old version.
+The last command should show `coderivy` coming from `coderivy-ai/bc-harness-py`, and `claude plugin list` should show version 0.17.0 or later. Restart Claude Code (or run `/reload-plugins`). Then take ralph's path from the new version folder, or run `/prepare` again: a saved ralph command still points at the old version.
 
 To work on the plugin itself, clone this repository and add the marketplace from the clone instead (`claude plugin marketplace add "<path to the clone>"`): the plugin then loads from the folder, and edits take effect after `/reload-plugins`.
 
@@ -267,7 +342,7 @@ Typical order on an existing codebase: `/ai-context` → `/prepare` → `/plan "
 
 ## `scripts/ralph.sh` — execution orchestrator
 
-> The original Beer and Code runner, kept for parity and for projects that already use it. `/prepare` and `/plan` point to [`scripts/ralph.py`](#scriptsralphpy--the-runner-prepare-points-to), which runs the same plans without bash or git and has gained more checks since (gate 2b, the gate 2 baseline, the scope check, the appetite, cost reports). `ralph.sh` keeps the live panel (`ralph-watch.sh`) and the codex engine.
+> The original Beer and Code runner, kept for parity and for projects that already use it. `/prepare` and `/plan` point to [`scripts/ralph.py`](#scriptsralphpy--the-runner-prepare-points-to), which runs the same plans without bash or git and has gained more checks since (gate 2b, the gate 2 baseline, the scope check, the appetite, cost reports). `ralph.sh` keeps the live panel (`ralph-watch.sh`). Both can run Codex (`ralph.py` since 0.17.0).
 
 Reads a phase document, splits it on the `## Phase N: <title>` heading, and feeds each phase to a **fresh** Codex CLI or Claude Code session, with no human interaction from start to finish.
 
@@ -489,7 +564,7 @@ A session that reports no usage shows no cost, and nothing else changes. The app
 
 New in 0.7.6 — scope check, a warning gate. After each phase, passed or failed, `ralph.py` compares the files the phase's sessions changed with two lists:
 
-- **Protected files**, which no phase should touch: `.env` and `.env.*` (but not `.env.example`, `.sample`, `.template`, `.dist`), `.claude/`, `.spec/` (except the plan being run), `CLAUDE.md` and `AGENTS.md`. Add your own with a line in the plan, outside the phases: `<!-- protected: migrations/ alembic.ini -->`; `<!-- protected: none -->` drops the defaults. A phase that names a protected path itself (the file, or a folder holding it) may change it.
+- **Protected files**, which no phase should touch: `.env` and `.env.*` (but not `.env.example`, `.sample`, `.template`, `.dist`), `.claude/`, `.codex/`, `.agents/`, `.spec/` (except the plan being run), `CLAUDE.md` and `AGENTS.md`. Add your own with a line in the plan, outside the phases: `<!-- protected: migrations/ alembic.ini -->`; `<!-- protected: none -->` drops the defaults. A phase that names a protected path itself (the file, or a folder holding it) may change it.
 - **The areas the phase names**: the backticked paths on its `Files:` / `Arquivos:` / `Tests:` / `Testes:` / `Areas:` lines. `/plan`'s PHASES.md already has them per task; in an `/init` plan add `` · **Areas:** `src/pkg/search/`, `tests/search/` `` to a phase's Goal line. A named file opens its folder (siblings and tests next to it are in scope); a path ending in `/` is a folder; a file at the root opens only itself. A phase that names no areas is checked for protected files only.
 
 ```
@@ -604,10 +679,12 @@ New in 0.12.0 — cost cap. The appetite can cap what a plan costs, in dollars o
 
 New in 0.13.0 — `--scope-check deny`. The scope check (0.7.6) warns after a phase; with `--scope-check deny` (or `RALPH_SCOPE_CHECK=deny`) ralph also **blocks** the agent's edits of protected files while the phase runs. Off by default: `warn`, as before.
 
-- **What is blocked:** Edit, Write, MultiEdit and NotebookEdit of a protected file the phase does not name — the same list the warning uses: `.env`, `.env.*` (templates such as `.env.example` excepted), `.claude/`, `.spec/` (the plan itself excepted), `CLAUDE.md`, `AGENTS.md`, plus the plan's `<!-- protected: ... -->` lines. A phase that names the path on its Files / Areas lines may change it.
+- **What is blocked:** Edit, Write, MultiEdit and NotebookEdit of a protected file the phase does not name — the same list the warning uses: `.env`, `.env.*` (templates such as `.env.example` excepted), `.claude/`, `.codex/`, `.agents/`, `.spec/` (the plan itself excepted), `CLAUDE.md`, `AGENTS.md`, plus the plan's `<!-- protected: ... -->` lines. A phase that names the path on its Files / Areas lines may change it.
 - **How:** each implementation session, fix cycles included, starts with `--settings .phases/protect-settings.json`, a PreToolUse hook that runs `ralph.py --protect-hook`. Claude Code starts it directly, without a shell, so Windows needs no Git Bash for it. Hooks run under `--dangerously-skip-permissions` too.
 - **What the agent sees:** the reason (`.env` is a protected file … so the edit was blocked); it goes on in the same session. After the phase ralph lists what it blocked (`scope check: blocked 2 edit(s) of protected files`), also in the phase log.
 - **Not covered:** shell commands — a `Bash` redirect can still write a protected file, and the warning after the phase still lists it. The verifier (it cannot edit) and the `[c]hoose` sessions (they edit the plan and its spec by design) get no hook. For limits the agent cannot get around, run ralph in a sandbox or container.
+
+New in 0.17.0 — Codex. The plugin also installs in Codex, and `ralph.py --engine codex` (or `RALPH_ENGINE=codex`) runs the phases with the Codex CLI; see [Codex compatibility](#codex-compatibility). Claude Code stays the default, and its commands, agents and hook are unchanged. The eight skills in `skills/` are for Codex only and are hidden in Claude Code. One small change reaches every run: `.codex/` and `.agents/` are now protected files.
 
 Changed in 0.16.1 — authorship and marketplace name; `ralph.py` is unchanged. The marketplace is now called `coderivy` (it was `beer-and-code`, the name of the original project's marketplace, so the two could not be installed together): install with `bc-harness-py@coderivy`, and see [Installation](#installation) to switch. The manifests name Coder Ivy as the author, with this repository as the contact, and the README and LICENSE state that this is an independent port of Beer and Code's harness. The plugin's cache folder changes with the name, so take the ralph command again from `/prepare`. The update instructions were wrong and are fixed: a newer version needs `claude plugin marketplace update coderivy` **and** `claude plugin update bc-harness-py@coderivy`.
 

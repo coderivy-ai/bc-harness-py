@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "bc-harness-py",
+  "version": "0.17.0",
+  "description": "Independent Python port of the Beer and Code harness, maintained by Coder Ivy — commands, scripts, and hooks to help developers build robust, scalable, tested, real-world-proven projects.",
+  "author": {
+    "name": "Coder Ivy",
+    "url": "https://github.com/coderivy-ai/bc-harness-py"
+  },
+  "homepage": "https://github.com/coderivy-ai/bc-harness-py",
+  "repository": "https://github.com/coderivy-ai/bc-harness-py",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "BC Harness Python",
+        "shortDescription": "Plan, prepare and execute tested software phases",
+        "longDescription": "The Coder Ivy Python harness: structured specification, phased plans, context, preparation and Ralph execution."
+      },
+      "hooks": "./hooks/codex-hooks.json"
+    }
+  }
+}
